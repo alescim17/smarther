@@ -20,7 +20,7 @@ const TEXT = {
     loading: "Loading thermostats…", none: "No visible thermostats. Check availability, panel visibility and your entity permissions.",
     loadFailed: "Thermostats could not be loaded.", retry: "Retry", menu: "Open sidebar",
     current: "Current temperature", target: "Target", setpoint: "Target temperature", views: "Thermostat views", statistics: "Statistics", info: "Info", decrease: "Decrease target temperature", increase: "Increase target temperature",
-    boostHelp: "Choose a duration, then start Boost.", startBoost: "Start Boost", controls: "Controls", lastLive: "Last live update", day: "Last 24 hours", week: "Last 7 days", today: "today", recorded: "Recorded minutes · gaps are excluded", minimum: "Minimum", maximum: "Maximum", loadingHistory: "Loading history…", noHistory: "History is unavailable.", emptyHistory: "No recorded data for this period.",
+    boostHelp: "Choose a duration, then start Boost.", startBoost: "Start Boost", controls: "Controls", lastLive: "Last live update", day: "Last 24 hours", week: "Last 7 days", today: "today", totalWeek: "7-day total", dailyAverage: "Daily average", daysWithData: "days with data", todayPartial: "Today in progress", averageLine: "Dashed line: average", recorded: "Recorded minutes · gaps are excluded", minimum: "Minimum", maximum: "Maximum", loadingHistory: "Loading history…", noHistory: "History is unavailable.", emptyHistory: "No recorded data for this period.",
   },
   it: {
     climate: "Clima", temperature: "Temperatura", apply: "Applica", mode: "Modalità",
@@ -35,7 +35,7 @@ const TEXT = {
     loading: "Caricamento termostati…", none: "Nessun termostato visibile. Controlla disponibilità, visibilità pannello e permessi sulle entità.",
     loadFailed: "Impossibile caricare i termostati.", retry: "Riprova", menu: "Apri barra laterale",
     current: "Temperatura attuale", target: "Imposta", setpoint: "Temperatura desiderata", views: "Viste termostato", statistics: "Statistiche", info: "Info", decrease: "Riduci temperatura desiderata", increase: "Aumenta temperatura desiderata",
-    boostHelp: "Scegli la durata, poi avvia Boost.", startBoost: "Avvia Boost", controls: "Comandi", lastLive: "Ultimo aggiornamento live", day: "Ultime 24 ore", week: "Ultimi 7 giorni", today: "oggi", recorded: "Minuti registrati · dati mancanti esclusi", minimum: "Minima", maximum: "Massima", loadingHistory: "Caricamento storico…", noHistory: "Storico non disponibile.", emptyHistory: "Nessun dato registrato nel periodo.",
+    boostHelp: "Scegli la durata, poi avvia Boost.", startBoost: "Avvia Boost", controls: "Comandi", lastLive: "Ultimo aggiornamento live", day: "Ultime 24 ore", week: "Ultimi 7 giorni", today: "oggi", totalWeek: "Totale 7 giorni", dailyAverage: "Media giornaliera", daysWithData: "giorni con dati", todayPartial: "Oggi in corso", averageLine: "Linea tratteggiata: media", recorded: "Minuti registrati · dati mancanti esclusi", minimum: "Minima", maximum: "Massima", loadingHistory: "Caricamento storico…", noHistory: "Storico non disponibile.", emptyHistory: "Nessun dato registrato nel periodo.",
   },
 };
 
@@ -151,6 +151,18 @@ function icon(name) {
 function number(value) {
   return ["number", "string"].includes(typeof value) && String(value).trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
 }
+function sameTemperature(a, b) {
+  const x = number(a), y = number(b);
+  return x !== null && y !== null && Math.abs(x - y) < 1e-6;
+}
+function changedTemperature(value, attr) {
+  const target = number(value), reported = number(attr.temperature), min = number(attr.min_temp), max = number(attr.max_temp);
+  const step = number(attr.target_temp_step) || 0.1;
+  if (target === null || reported === null || min === null || max === null || step <= 0
+    || target < min || target > max || sameTemperature(target, reported)) return null;
+  const steps = (target - min) / step;
+  return Math.abs(steps - Math.round(steps)) < 1e-6 ? target : null;
+}
 function historyRows(rows = []) {
   return rows.map((row) => ({
     time: typeof row.lu === "number" ? row.lu * 1000 : Date.parse(row.last_updated || row.last_changed),
@@ -160,6 +172,19 @@ function historyRows(rows = []) {
 function dayKey(time, zone) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(time);
   return ["year", "month", "day"].map((part) => parts.find((p) => p.type === part).value).join("-");
+}
+// Seven local calendar dates, including today. A fixed 168-hour lookback
+// can omit the first hour of the oldest day after a fall-back transition.
+function statisticsStart(end, zone) {
+  const oldest = new Date(dayKey(end, zone) + "T12:00:00Z");
+  oldest.setUTCDate(oldest.getUTCDate() - 6);
+  const key = oldest.toISOString().slice(0, 10);
+  let low = end - 8 * 86400000, high = end;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (dayKey(middle, zone) < key) low = middle; else high = middle;
+  }
+  return high;
 }
 function recordedHeating(rows, end, zone = "UTC") {
   const today = dayKey(end, zone);
@@ -200,6 +225,16 @@ function recordedHeating(rows, end, zone = "UTC") {
   return days;
 }
 
+function heatingSummary(days) {
+  const known = days.filter(day => day.known > 0);
+  const total = known.reduce((sum, day) => sum + day.heating, 0);
+  return { count: known.length, total, average: known.length ? total / known.length : null };
+}
+function formatRuntime(milliseconds) {
+  const minutes = Math.round(milliseconds / 60000);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
+}
+
 const FACE_STYLE = `
   :host { display:block; min-width:0; color:var(--primary-text-color,#242a30); font-family:var(--ha-font-family,Roboto,sans-serif); }
   * { box-sizing:border-box; }
@@ -232,6 +267,8 @@ const FACE_STYLE = `
   .target-value span { font-size:12px; }
   .apply { margin-top:9px; min-height:32px; border-radius:16px; padding:5px 18px; font-size:11px; background:var(--accent); color:#fff; }
   .apply:disabled { opacity:.4; }
+  .temperature-apply-slot { height:41px; display:flex; align-items:flex-end; justify-content:center; }
+  .temperature-apply[hidden] { display:none; }
   .modes { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; justify-content:center; }
   .modes button { border-radius:16px; padding:7px 11px; font-size:10px; color:var(--secondary-text-color,#737b83); }
   .modes button[aria-pressed=true] { background:#ee943d18; color:#bc6b20; font-weight:600; }
@@ -262,6 +299,8 @@ const FACE_STYLE = `
   .summary { width:100%; display:flex; justify-content:space-between; gap:8px; margin-top:12px; }
   .summary div { font-size:10px; color:var(--secondary-text-color,#8a9097); }
   .summary strong { display:block; color:var(--primary-text-color,#333); font-size:15px; font-weight:500; margin-top:4px; }
+  .heating-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); text-align:center; }
+  .heating-summary strong { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
   .empty { font-size:11px; color:var(--secondary-text-color,#8a9097); text-align:center; padding:28px 8px; line-height:1.6; }
   .big { font-size:42px; font-weight:300; letter-spacing:-1px; margin:10px 0 4px; }
   .big small { font-size:15px; letter-spacing:0; color:var(--secondary-text-color,#8a9097); }
@@ -318,11 +357,14 @@ class SmartherThermostat extends HTMLElement {
     const countdown = boostCountdown(this._hass, this._ids);
     // Update the countdown even while a focused field preserves its draft.
     this._updateBoostTrack(this.shadowRoot.querySelector(".boost-track"), countdown);
-    if (status !== "ready") this._draft = undefined;
+    if (status !== "ready" || sameTemperature(this._draft, state?.attributes.temperature)) this._draft = undefined;
     const signature = JSON.stringify([this._hass.language, this._view, this._draft, this._boostMinutes, this._busy, this._error,
       this._historyVersion, status, Math.floor(Date.now() / 15000), ...Object.values(this._ids).map(id => this._hass.states[id])]);
-    if (!force && (signature === this._signature || (status === "ready" && !this._busy && !this._error
-      && ["INPUT", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)))) return;
+    if (!force && (signature === this._signature || (status === "ready" && !this._busy
+      && ["INPUT", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)))) {
+      if (this._view === "climate") this._syncTemperatureApply();
+      return;
+    }
     this._signature = signature;
     const t = words(this._hass), shell = element("article", undefined, "shell");
     const head = element("div", undefined, "head"), brand = icon("climate"); brand.classList.add("brand");
@@ -361,6 +403,18 @@ class SmartherThermostat extends HTMLElement {
       `${status === "readOnly" ? t.readOnly : live.key === "retained" ? t.notLive : t[live.key]}${live.minutes !== undefined ? ` · ${live.minutes} ${t.ago}` : ""}`));
     footer.append(humidity, notice); shell.append(head, body, footer);
     this.shadowRoot.replaceChildren(element("style", FACE_STYLE), shell);
+    if (this._view === "climate") this._syncTemperatureApply();
+  }
+  _syncTemperatureApply() {
+    const input = this.shadowRoot.querySelector("input"), apply = this.shadowRoot.querySelector(".temperature-apply");
+    if (!input || !apply) return;
+    const attr = smartherState(this._hass, this._ids.climate)?.attributes || {};
+    const ready = gate(this._hass, this._ids.climate) === "ready";
+    if (sameTemperature(this._draft, attr.temperature)) this._draft = undefined;
+    if (this._draft === undefined && number(input.value) !== number(attr.temperature)) input.value = number(attr.temperature) ?? "";
+    const pending = ready && changedTemperature(this._draft, attr) !== null;
+    apply.hidden = !this._temperatureSending && !pending;
+    apply.disabled = !pending || this._busy;
   }
   _sensor(key) { return sameDevice(this._hass, this._ids.climate, this._ids[key]) ? displayState(this._hass, this._ids[key], words(this._hass).unknown) : words(this._hass).unknown; }
   _format(value, digits = 1) { return number(value) === null ? "—" : new Intl.NumberFormat(this._hass.language, { maximumFractionDigits: digits }).format(Number(value)); }
@@ -397,12 +451,20 @@ class SmartherThermostat extends HTMLElement {
     const center = element("div", undefined, "target-value"), input = element("input");
     input.type = "number"; input.min = attr.min_temp; input.max = attr.max_temp; input.step = attr.target_temp_step || 0.1; input.value = target ?? "";
     input.disabled = status !== "ready" || this._busy; input.setAttribute("aria-label", t.setpoint);
-    input.addEventListener("input", () => { this._draft = input.value; });
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter") this._command("climate", "set_temperature", this._ids.climate, { temperature: number(input.value) }); });
+    // Update only the button while typing: rebuilding the shadow DOM here
+    // would lose the focused field and its caret.
+    input.addEventListener("input", () => { this._draft = input.value; this._syncTemperatureApply(); });
+    const submit = () => {
+      const current = smartherState(this._hass, this._ids.climate)?.attributes || {};
+      const next = changedTemperature(this._draft, current);
+      if (next === null || this._busy || gate(this._hass, this._ids.climate) !== "ready") return;
+      return this._command("climate", "set_temperature", this._ids.climate, { temperature: next });
+    };
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); return submit(); } });
     center.append(element("label", t.target), input, element("span", unit)); targetRow.append(minus, center, plus); view.append(targetRow);
-    const apply = this._button(this._busy ? t.pending : t.apply, () => this._command("climate", "set_temperature", this._ids.climate,
-      { temperature: number(this.shadowRoot.querySelector("input")?.value) }), "apply");
-    apply.disabled = status !== "ready" || this._busy; view.append(apply);
+    const slot = element("div", undefined, "temperature-apply-slot");
+    const apply = this._button(this._temperatureSending ? t.pending : t.apply, submit, "apply temperature-apply");
+    apply.hidden = true; apply.disabled = true; slot.append(apply); view.append(slot);
     const modes = element("div", undefined, "modes");
     for (const mode of ["off", "heat", "auto"]) {
       const button = this._button(t[mode], () => this._command("climate", "set_hvac_mode", this._ids.climate, { hvac_mode: mode }));
@@ -440,7 +502,8 @@ class SmartherThermostat extends HTMLElement {
     const kind = this._view === "statistics" ? "statistics" : "chart";
     if (!this._hass || !this._ids || this._historyLoading.has(kind) || (!force && Date.now() - (this._history[kind]?.fetched || 0) < 60000)) return;
     this._historyLoading.add(kind);
-    const end = Date.now(), start = end - (kind === "statistics" ? 7 : 1) * 86400000;
+    const end = Date.now(), start = kind === "statistics"
+      ? statisticsStart(end, this._hass.config?.time_zone || "UTC") : end - 86400000;
     try {
       const ids = [this._ids.climate, ...(kind === "chart" && this._ids.humidity ? [this._ids.humidity] : [])];
       const data = await this._hass.callWS({ type: "history/history_during_period", start_time: new Date(start).toISOString(), end_time: new Date(end).toISOString(),
@@ -482,22 +545,31 @@ class SmartherThermostat extends HTMLElement {
   }
   _statistics(view, cached) {
     const t = words(this._hass), days = recordedHeating(cached.data?.[this._ids.climate] || [], cached.end, this._hass.config?.time_zone || "UTC");
-    if (!days.some(day => day.known)) { view.append(element("div", t.emptyHistory, "empty")); return; }
+    const { count, total, average } = heatingSummary(days);
+    if (!count) { view.append(element("div", t.emptyHistory, "empty")); return; }
     const today = days[6], big = element("div", today.known ? String(Math.round(today.heating / 60000)) : "—", "big"); big.append(element("small", ` min · ${t.today}`)); view.append(big);
+    const summary = element("div", undefined, "summary heating-summary");
+    for (const [label, value] of [[t.totalWeek, total], [t.dailyAverage, average]]) {
+      const item = element("div", label);
+      item.append(element("strong", formatRuntime(value))); summary.append(item);
+    }
+    view.append(summary, element("p", `${count}/7 ${t.daysWithData} · ${t.todayPartial}`, "blocked"));
     const svg = svgNode("svg", { viewBox: "0 0 300 140", style: "width:100%;height:auto", role: "img", "aria-label": t.recorded });
     const max = Math.max(60 * 60000, ...days.map(d => d.heating));
+    const averageY = 100 - average / max * 75;
+    svg.append(svgNode("line", { x1: 5, y1: averageY, x2: 295, y2: averageY, stroke: "var(--secondary-text-color,#889099)", "stroke-dasharray": "4 3", "stroke-opacity": 0.55 }));
     days.forEach((day, index) => {
       const x = 8 + index * 42, height = day.heating / max * 75;
       svg.append(svgNode("rect", { x, y: 100 - Math.max(2, height), width: 24, height: Math.max(2, height), rx: 4, fill: day.known ? "#9cb798" : "var(--divider-color,#e8ebed)" }));
       svg.append(svgNode("text", { x: x + 12, y: 92 - height, "text-anchor": "middle", "font-size": 9, fill: "var(--secondary-text-color,#889099)" }, day.known ? String(Math.round(day.heating / 60000)) : "—"));
       svg.append(svgNode("text", { x: x + 12, y: 122, "text-anchor": "middle", "font-size": 9, fill: "var(--secondary-text-color,#889099)" }, new Intl.DateTimeFormat(this._hass.language, { weekday: "short", timeZone: "UTC" }).format(new Date(day.day + "T12:00:00Z"))));
-    }); view.append(svg, element("p", t.recorded, "blocked"));
+    }); view.append(svg, element("p", `${t.recorded} · ${t.averageLine}`, "blocked"));
   }
   async _command(domain, service, entityId, data = {}) {
     const climate = this._hass.states[this._ids.climate], attr = climate?.attributes || {}, target = this._hass.states[entityId];
     let valid = false;
     if (domain === "climate" && entityId === this._ids.climate) {
-      if (service === "set_temperature") valid = data.temperature !== null && Number.isFinite(data.temperature) && data.temperature >= attr.min_temp && data.temperature <= attr.max_temp;
+      if (service === "set_temperature") valid = Number.isFinite(data.temperature) && changedTemperature(data.temperature, attr) !== null;
       if (service === "set_hvac_mode") valid = attr.hvac_modes?.includes(data.hvac_mode);
     } else if (domain === "select" && service === "select_option" && entityId === this._ids.program) valid = target?.attributes.options?.includes(data.option);
     else if (domain === "button" && service === "press") {
@@ -508,10 +580,11 @@ class SmartherThermostat extends HTMLElement {
       || !valid || !controlAvailable(target) || !sameDevice(this._hass, this._ids.climate, entityId)) {
       this._error = "failed"; this._render(true); return;
     }
-    this._busy = true; this._error = undefined; this._render(true);
+    this._busy = true; this._temperatureSending = domain === "climate" && service === "set_temperature";
+    this._error = undefined; this._render(true);
     try { await this._hass.callService(domain, service, { ...data, entity_id: entityId }); this._draft = undefined; }
     catch { this._error = "failed"; }
-    finally { this._busy = false; this._render(true); }
+    finally { this._busy = false; this._temperatureSending = false; this._render(true); }
   }
 }
 

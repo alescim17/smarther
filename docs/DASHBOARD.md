@@ -55,7 +55,12 @@ native card's internal CSS. It looks and works the same on direct/cold entry and
 after visiting a dashboard; no dashboard-runtime prerequisite or third-party
 frontend package is required.
 
-Use +/- or type a target and choose **Apply** (or Enter). Selecting a program
+Use +/- or type a target. **Apply** appears only for a valid target that differs
+from the latest reported setpoint, and disappears when the change is reverted.
+Enter submits the same explicit change; unchanged or invalid values send no
+command. While sending, the button is disabled. A failed request retains the
+draft for retry. A successful service request is not a device acknowledgement.
+Selecting a program
 also requires **Apply**. In the Boost view, choosing 30/60/90 minutes is local;
 **Start Boost** sends the explicit request. Mode and cancel actions require a
 click. Commands recheck read-only, availability, device mapping
@@ -71,7 +76,12 @@ The statistics view requests seven days of climate history and sums intervals
 whose recorded HVAC action is heating. Each interval is capped by the recorded
 last-live timestamp and control age limit, so stale snapshots and missing
 intervals are excluded. Days follow Home Assistant's configured timezone,
-including midnight/DST boundaries. Labels say **recorded minutes**: partial
+including midnight/DST boundaries. The view keeps today's recorded minutes,
+and adds the total and daily average for the seven calendar dates (including
+today, which is still in progress). The average divides recorded runtime by
+the number of dates with usable data, not by seven when dates are missing;
+a known zero counts as a day with data. Coverage is shown as days with data
+out of seven, and a dashed line marks the average. Labels say **recorded minutes**: partial
 history must not be read as complete physical runtime or energy consumption.
 Before this integration has recorded those attributes, older days may have no
 usable samples. No statistics sensors or recorder data are created or rewritten.
@@ -116,6 +126,12 @@ abilita comandi e non modifica le dashboard personali.
 
 Il pannello include temperatura, modalità, programma, Boost e telemetria. La grafica riprende il quadrante della card originale, con scorciatoie laterali,
 grafici temperatura/umidità e statistiche dei minuti di riscaldamento registrati.
+Le statistiche mantengono il totale di oggi e mostrano totale e media giornaliera
+delle ultime sette date locali, oggi compreso (in corso). La media considera
+solo i giorni con dati utilizzabili, anche quelli con zero riscaldamento; i
+giorni mancanti non valgono zero. Il pulsante Applica per la temperatura compare
+solo per una modifica valida del setpoint e scompare se viene annullata; Invio
+conferma la stessa modifica. In caso di errore il valore resta modificabile.
 Funziona allo stesso modo anche all’apertura diretta. Sola lettura e
 indisponibilità impediscono i comandi; la telemetria obsoleta viene segnalata,
 ma non blocca i comandi se è stato osservato uno stato valido.

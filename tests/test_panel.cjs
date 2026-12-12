@@ -14,7 +14,7 @@ class Element {
   attachShadow() { return this.shadowRoot = new Element('shadow'); }
   dispatchEvent(event) { this.lastEvent = event; }
   checkValidity() { return true; }
-  querySelector(tag) { return find(this,n=>tag.startsWith('.') ? n.className===tag.slice(1) : n.tag===tag); }
+  querySelector(tag) { return find(this,n=>tag.startsWith('.') ? (n.className||'').split(' ').includes(tag.slice(1)) : n.tag===tag); }
 }
 function runtime(helpers) {
   const registry = new Map();
@@ -174,7 +174,62 @@ async function main() {
   context.statsInput[0].s='unavailable';
   assert.equal(vm.runInContext('recordedHeating(statsInput,statsEnd,"Europe/Rome").reduce((n,d)=>n+d.known,0)',context),0);
   assert.equal(vm.runInContext('number(" ")',context),null);
-  console.log('PASS thermostat dial, read-only views, history caching/gaps, local midnight, freshness cap and command gates');
+  // Seven calendar days, including the longer fall-back day.
+  assert.equal(vm.runInContext('statisticsStart(Date.parse("2026-10-25T22:59:59Z"),"Europe/Rome")',context),Date.parse('2026-10-18T22:00:00Z'));
+  assert.equal(vm.runInContext('statisticsStart(Date.parse("2026-03-29T21:59:59Z"),"Europe/Rome")',context),Date.parse('2026-03-22T23:00:00Z'));
+  assert.equal(vm.runInContext('JSON.stringify(heatingSummary([{known:60000,heating:0},{known:0,heating:0},{known:7200000,heating:7200000}]))',context),JSON.stringify({count:2,total:7200000,average:3600000}));
+  assert.equal(vm.runInContext('heatingSummary([{known:0,heating:0}]).average',context),null);
+  const statsView=new Element('div');
+  widget._statistics(statsView,{end:midnight,data:{[ids.climate]:[
+    {lu:Date.parse('2026-10-24T21:55:00Z')/1000,s:'heat',a:{hvac_action:'heating',last_live_message:'2026-10-24T21:55:00Z',control_max_age_seconds:1200}}
+  ]}});
+  const renderedStats=textContent(statsView);
+  for (const label of ['5 min · today','7-day total','10 min','Daily average','2/7 days with data','Today in progress']) assert.ok(renderedStats.includes(label),label);
+  assert.ok(find(statsView,n=>n.tag==='line'&&n['stroke-dasharray']),'Average reference line');
+  // No automatic or no-op command, even when Enter is pressed.
+  widget._activate('climate');
+  const getInput=()=>widget.shadowRoot.querySelector('input');
+  const getApply=()=>widget.shadowRoot.querySelector('.temperature-apply');
+  const pressEnter=()=>getInput().listeners.keydown({key:'Enter',preventDefault(){}});
+  const type=value=>{const input=getInput(); input.value=value; widget.shadowRoot.activeElement=input; input.listeners.input(); assert.equal(getInput(),input,'Typing keeps the field');};
+  const callsBefore=calls.length;
+  assert.equal(getApply().hidden,true); await pressEnter(); assert.equal(calls.length,callsBefore);
+  type('22'); assert.equal(getApply().hidden,false);
+  type('21.0'); assert.equal(getApply().hidden,true);
+  for (const bad of ['', '30.1', '21.05']) {type(bad); assert.equal(getApply().hidden,true); await pressEnter();}
+  assert.equal(calls.length,callsBefore);
+  type('22'); states[ids.climate].attributes.temperature=22; widget._render();
+  assert.equal(getApply().hidden,true,'An external update matching the edit reconciles the draft');
+  states[ids.climate].attributes.temperature=21; widget._render();
+  assert.equal(Number(getInput().value),21,'A clean focused field follows the reported target');
+  type('23'); states[ids.climate].attributes.temperature=20; widget._render();
+  assert.equal(Number(getInput().value),23,'An external update does not overwrite an intentional edit');
+  assert.equal(getApply().hidden,false);
+  widget.shadowRoot.activeElement=null;
+  type('20'); assert.equal(getApply().hidden,true);
+  widget.shadowRoot.activeElement=null;
+  const plus=()=>find(widget.shadowRoot,n=>n['aria-label']==='Increase target temperature');
+  const minus=()=>find(widget.shadowRoot,n=>n['aria-label']==='Decrease target temperature');
+  plus().listeners.click(); assert.equal(getApply().hidden,false);
+  minus().listeners.click(); assert.equal(getApply().hidden,true,'Reverting +/- hides Apply');
+  type('23'); const originalService=hass.callService;
+  hass.callService=async()=>{throw Error('synthetic refusal');};
+  await getApply().listeners.click();
+  assert.equal(getApply().hidden,false); assert.equal(Number(getInput().value),23);
+  assert.ok(textContent(widget.shadowRoot).includes('Command refused or failed'));
+  let resolveSend;
+  hass.callService=(...args)=>{calls.push(args);return new Promise(resolve=>{resolveSend=resolve;});};
+  const sending=pressEnter();
+  assert.equal(getApply().hidden,false); assert.equal(getApply().disabled,true); assert.equal(getApply().textContent,'Sending…');
+  await pressEnter(); assert.equal(calls.length,callsBefore+1,'No duplicate submit while pending');
+  resolveSend();await sending;
+  assert.equal(getApply().hidden,true); assert.equal(Number(getInput().value),20,'No optimistic target after service completion');
+  hass.callService=originalService;
+  type('24'); states[ids.climate].attributes.controls_enabled=false; widget._render();
+  assert.equal(getApply().hidden,true); assert.equal(getInput().disabled,true);
+  await pressEnter(); assert.equal(calls.length,callsBefore+1);
+  states[ids.climate].attributes.controls_enabled=true;
+  console.log('PASS thermostat dial, conditional Apply, read-only views, seven-day summary, history caching/gaps, local midnight, DST, freshness cap and command gates');
 }
 function find(node,predicate) { if(predicate(node)) return node; for(const child of node?.children||[]) { const found=find(child,predicate); if(found) return found; } }
 function textContent(node) { return String(node?.textContent||'')+(node?.children||[]).map(textContent).join(' '); }
