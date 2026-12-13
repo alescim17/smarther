@@ -76,6 +76,10 @@ class SmartherThermostat(SmartherMqttEntity, ClimateEntity):
             "last_live_message": (
                 self.hub.last_live.isoformat() if self.hub.last_live else None
             ),
+            "last_live_setpoint_message": (
+                self.hub.last_live_setpoint_message.isoformat()
+                if self.hub.last_live_setpoint_message else None
+            ),
             "last_message_retained": self.hub.last_retained,
             "control_max_age_seconds": MAX_CONTROL_AGE_SECONDS,
         }

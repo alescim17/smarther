@@ -1,6 +1,8 @@
 /** Automatic Smarther sidebar panel. Local assets; no startup service calls. */
 const SOURCE = "bticino_mqtt_legacy_bridge";
 const INFO_COMMAND = "bticino_smarther_mqtt/panel_info";
+const SETPOINT_DELAY_MS = 2000;
+const SETPOINT_CONFIRM_MS = 20000;
 const ENTITY_DOMAINS = {
   climate: "climate", program: "select", humidity: "sensor", heating: "sensor",
   active_program: "sensor", boost_end: "sensor", last_message: "sensor",
@@ -16,11 +18,12 @@ const TEXT = {
     fresh: "Live telemetry", noLive: "Waiting for live telemetry", retained: "Retained snapshot only", notLive: "Telemetry not live", enabled: "Enabled", telemetry: "Telemetry",
     end: "Boost ends", noBoost: "No active Boost", ago: "min ago", pending: "Sending…",
     failed: "Command refused or failed. Check telemetry and integration options.",
+    switchManual: "Switch to Manual", temperatureFailed: "Temperature command failed.", temperatureTimeout: "Command sent; no matching live setpoint received in time.", temperatureConfirmed: "Target temperature confirmed by live telemetry.", dismiss: "Dismiss",
     invalid: "Check the selected value before applying.",
     loading: "Loading thermostats…", none: "No visible thermostats. Check availability, panel visibility and your entity permissions.",
     loadFailed: "Thermostats could not be loaded.", retry: "Retry", menu: "Open sidebar",
     current: "Current temperature", target: "Target", setpoint: "Target temperature", views: "Thermostat views", statistics: "Statistics", info: "Info", decrease: "Decrease target temperature", increase: "Increase target temperature",
-    boostHelp: "Choose a duration, then start Boost.", startBoost: "Start Boost", controls: "Controls", lastLive: "Last live update", day: "Last 24 hours", week: "Last 7 days", today: "today", totalWeek: "7-day total", dailyAverage: "Daily average", daysWithData: "days with data", todayPartial: "Today in progress", averageLine: "Dashed line: average", recorded: "Recorded minutes · gaps are excluded", minimum: "Minimum", maximum: "Maximum", loadingHistory: "Loading history…", noHistory: "History is unavailable.", emptyHistory: "No recorded data for this period.",
+    boostHelp: "Choose a duration, then start Boost.", startBoost: "Start Boost", controls: "Controls", lastLive: "Last live update", day: "Last 24 hours", week: "Last 7 days", today: "today", totalWeek: "7-day total", dailyAverage: "Daily average", daysWithData: "days with data", todayPartial: "Today in progress", averageLine: "Dashed line: average", recorded: "Recorded runtime · gaps are excluded", minimum: "Minimum", maximum: "Maximum", noSample: "No data", chartInspect: "Inspect recorded readings", loadingHistory: "Loading history…", noHistory: "History is unavailable.", emptyHistory: "No recorded data for this period.",
   },
   it: {
     climate: "Clima", temperature: "Temperatura", apply: "Applica", mode: "Modalità",
@@ -31,11 +34,12 @@ const TEXT = {
     fresh: "Telemetria live", noLive: "In attesa di telemetria live", retained: "Solo dati retained", notLive: "Telemetria non live", enabled: "Abilitati", telemetry: "Telemetria",
     end: "Fine Boost", noBoost: "Nessun Boost attivo", ago: "min fa", pending: "Invio…",
     failed: "Comando rifiutato o non riuscito. Controlla telemetria e opzioni dell’integrazione.",
+    switchManual: "Passa a Manuale", temperatureFailed: "Comando temperatura non riuscito.", temperatureTimeout: "Comando inviato; conferma live del setpoint non ricevuta in tempo.", temperatureConfirmed: "Temperatura desiderata confermata dalla telemetria live.", dismiss: "Chiudi",
     invalid: "Controlla il valore selezionato prima di applicarlo.",
     loading: "Caricamento termostati…", none: "Nessun termostato visibile. Controlla disponibilità, visibilità pannello e permessi sulle entità.",
     loadFailed: "Impossibile caricare i termostati.", retry: "Riprova", menu: "Apri barra laterale",
     current: "Temperatura attuale", target: "Imposta", setpoint: "Temperatura desiderata", views: "Viste termostato", statistics: "Statistiche", info: "Info", decrease: "Riduci temperatura desiderata", increase: "Aumenta temperatura desiderata",
-    boostHelp: "Scegli la durata, poi avvia Boost.", startBoost: "Avvia Boost", controls: "Comandi", lastLive: "Ultimo aggiornamento live", day: "Ultime 24 ore", week: "Ultimi 7 giorni", today: "oggi", totalWeek: "Totale 7 giorni", dailyAverage: "Media giornaliera", daysWithData: "giorni con dati", todayPartial: "Oggi in corso", averageLine: "Linea tratteggiata: media", recorded: "Minuti registrati · dati mancanti esclusi", minimum: "Minima", maximum: "Massima", loadingHistory: "Caricamento storico…", noHistory: "Storico non disponibile.", emptyHistory: "Nessun dato registrato nel periodo.",
+    boostHelp: "Scegli la durata, poi avvia Boost.", startBoost: "Avvia Boost", controls: "Comandi", lastLive: "Ultimo aggiornamento live", day: "Ultime 24 ore", week: "Ultimi 7 giorni", today: "oggi", totalWeek: "Totale 7 giorni", dailyAverage: "Media giornaliera", daysWithData: "giorni con dati", todayPartial: "Oggi in corso", averageLine: "Linea tratteggiata: media", recorded: "Tempo registrato · dati mancanti esclusi", minimum: "Minima", maximum: "Massima", noSample: "Nessun dato", chartInspect: "Esplora le rilevazioni registrate", loadingHistory: "Caricamento storico…", noHistory: "Storico non disponibile.", emptyHistory: "Nessun dato registrato nel periodo.",
   },
 };
 
@@ -135,7 +139,7 @@ const ICONS = {
   program: "M4 5h16v16H4z M8 2v6 M16 2v6 M4 10h16 M8 14h3 M8 17h7",
   statistics: "M4 21V11h4v10 M10 21V4h4v17 M16 21V8h4v13",
   info: "M12 8v.1 M12 11v6 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
-  plus: "M12 5v14 M5 12h14", minus: "M5 12h14", check: "M5 12l4 4L19 6",
+  plus: "M12 5v14 M5 12h14", minus: "M5 12h14", check: "M5 12l4 4L19 6", warning: "M12 3 2 21h20L12 3z M12 9v5 M12 17v.1",
 };
 function svgNode(tag, attributes = {}, text) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -163,11 +167,65 @@ function changedTemperature(value, attr) {
   const steps = (target - min) / step;
   return Math.abs(steps - Math.round(steps)) < 1e-6 ? target : null;
 }
+function isManual(state) {
+  return state?.state === "heat" && state.attributes?.vendor_mode === "MANUAL";
+}
+function hasNewSetpoint(state, request) {
+  const attr = state?.attributes || {};
+  const observed = Date.parse(attr.last_live_setpoint_message || "");
+  const before = Date.parse(request.before || "");
+  return isManual(state) && Number.isFinite(observed)
+    && (!Number.isFinite(before) || observed > before)
+    && sameTemperature(attr.temperature, request.value);
+}
 function historyRows(rows = []) {
   return rows.map((row) => ({
     time: typeof row.lu === "number" ? row.lu * 1000 : Date.parse(row.last_updated || row.last_changed),
     state: row.s ?? row.state, attributes: row.a || row.attributes || {},
   })).filter((row) => Number.isFinite(row.time)).sort((a, b) => a.time - b.time);
+}
+function historyChartPoints(rows, start, end, humidity) {
+  const points = [];
+  for (const row of historyRows(rows)) {
+    if (row.time > end) break;
+    let value = ["unknown", "unavailable"].includes(row.state) ? null : number(humidity ? row.state : row.attributes.current_temperature);
+    if (humidity && value !== null && (value < 0 || value > 100)) value = null;
+    // Keep the last carry-in state at the left edge, but retain the
+    // actual recorded timestamp for inspection. Never create measurements.
+    const point = { time: Math.max(start, row.time), recordedAt: row.time, value };
+    if (points.at(-1)?.time === point.time) points[points.length - 1] = point;
+    else points.push(point);
+  }
+  return points;
+}
+function historyScale(min, max, humidity) {
+  const span = Math.max(max - min, humidity ? 4 : 1);
+  const middle = (min + max) / 2;
+  const lower = humidity ? Math.max(0, middle - span * .62) : middle - span * .62;
+  const upper = humidity ? Math.min(100, middle + span * .62) : middle + span * .62;
+  const rawStep = (upper - lower) / 3;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const step = ([1, 2, 2.5, 5, 10].find(value => value * magnitude >= rawStep) || 10) * magnitude;
+  const low = humidity ? Math.max(0, Math.floor(lower / step) * step) : Math.floor(lower / step) * step;
+  const high = humidity ? Math.min(100, Math.ceil(upper / step) * step) : Math.ceil(upper / step) * step;
+  const ticks = [];
+  for (let i = Math.ceil(low / step - 1e-8); i <= Math.floor(high / step + 1e-8); i++) {
+    // Math.ceil near zero can return -0; numeric axes must display plain 0.
+    ticks.push(Math.round(i * step * 1e6) / 1e6 || 0);
+  }
+  return { low, high, ticks };
+}
+function nearestHistoryIndex(points, time) {
+  if (time >= points.at(-1).time) return points.length - 1;
+  let lo = 0, hi = points.length - 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (points[mid].time < time) lo = mid + 1; else hi = mid;
+  }
+  if (lo === 0 || points[lo].time === time) return lo;
+  // A reported gap stays a gap until the next known reading.
+  if (points[lo - 1].value === null) return lo - 1;
+  return time - points[lo - 1].time <= points[lo].time - time ? lo - 1 : lo;
 }
 function dayKey(time, zone) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(time);
@@ -234,6 +292,13 @@ function formatRuntime(milliseconds) {
   const minutes = Math.round(milliseconds / 60000);
   return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
 }
+// Compact, unambiguous labels fit the seven narrow chart columns.
+function formatBarRuntime(milliseconds) {
+  const minutes = Math.round(milliseconds / 60000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60), remainder = minutes % 60;
+  return remainder ? `${hours}h${String(remainder).padStart(2, "0")}m` : `${hours}h`;
+}
 
 const FACE_STYLE = `
   :host { display:block; min-width:0; color:var(--primary-text-color,#242a30); font-family:var(--ha-font-family,Roboto,sans-serif); }
@@ -260,15 +325,21 @@ const FACE_STYLE = `
   button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .round { display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--divider-color,#e4e7eb); border-radius:50%; background:var(--card-background-color,#fff); }
   .round .icon { width:15px; height:15px; }
-  .target-value { text-align:center; }
+  .target-value { text-align:center; position:relative; border-radius:8px; }
+  .target-value[data-pending] { opacity:.76; }
+  .target-value[data-confirmed] { background:rgba(95,164,108,.18); box-shadow:0 0 0 3px rgba(95,164,108,.12); }
+  .temperature-warning { display:inline-grid; place-items:center; vertical-align:middle; width:24px; height:24px; padding:3px; margin:-8px 0 -7px 2px; color:var(--error-color,#c54d4d); }
+  .temperature-warning .icon { width:16px; height:16px; }
+  .temperature-detail { width:100%; margin-top:6px; padding:8px; border:1px solid var(--divider-color,#e4e7eb); border-radius:9px; font-size:11px; text-align:center; color:var(--secondary-text-color,#777); }
+  .temperature-detail button { color:var(--primary-color,#3478c5); padding:7px; }
+  .temperature-a11y { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
   .target-value label { display:block; font-size:9px; letter-spacing:1px; text-transform:uppercase; color:var(--secondary-text-color,#8a9097); margin-bottom:2px; }
   .target-value input { width:65px; padding:0; border:0; text-align:center; background:transparent; font-size:20px; font-weight:500; appearance:textfield; }
   input::-webkit-inner-spin-button,input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
   .target-value span { font-size:12px; }
   .apply { margin-top:9px; min-height:32px; border-radius:16px; padding:5px 18px; font-size:11px; background:var(--accent); color:#fff; }
   .apply:disabled { opacity:.4; }
-  .temperature-apply-slot { height:41px; display:flex; align-items:flex-end; justify-content:center; }
-  .temperature-apply[hidden] { display:none; }
+  .temperature-apply[hidden],.temperature-warning[hidden],.temperature-detail[hidden],.temperature-retry[hidden] { display:none; }
   .modes { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; justify-content:center; }
   .modes button { border-radius:16px; padding:7px 11px; font-size:10px; color:var(--secondary-text-color,#737b83); }
   .modes button[aria-pressed=true] { background:#ee943d18; color:#bc6b20; font-weight:600; }
@@ -295,7 +366,15 @@ const FACE_STYLE = `
   h3 { margin:0; font-weight:500; font-size:14px; }
   .period { font-size:9px; color:var(--secondary-text-color,#8a9097); }
   .chart { width:100%; min-height:140px; }
-  .chart svg { width:100%; display:block; }
+  .chart svg { width:100%; height:auto; display:block; }
+  .history-chart { touch-action:pan-y; cursor:crosshair; }
+  .history-chart:focus-visible { outline:2px solid var(--primary-color,#3478c5); outline-offset:2px; border-radius:4px; }
+  .history-readout { font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .history-readout[data-selected] { color:var(--primary-text-color,#333); font-weight:600; }
+  .history-summary { align-items:flex-start; }
+  .history-summary .history-extreme { padding:2px 0; min-width:0; text-align:left; font-size:10px; color:var(--secondary-text-color,#8a9097); }
+  .history-summary .history-extreme:last-child { text-align:right; }
+  .history-extreme small { display:block; font-size:10px; margin-top:3px; font-variant-numeric:tabular-nums; }
   .summary { width:100%; display:flex; justify-content:space-between; gap:8px; margin-top:12px; }
   .summary div { font-size:10px; color:var(--secondary-text-color,#8a9097); }
   .summary strong { display:block; color:var(--primary-text-color,#333); font-size:15px; font-weight:500; margin-top:4px; }
@@ -320,6 +399,8 @@ class SmartherThermostat extends HTMLElement {
     super(); this.attachShadow({ mode: "open" }); this._view = "climate"; this._boostMinutes = 30; this._history = {}; this._historyLoading = new Set();
   }
   setConfig(config) {
+    this._resetTemperature();
+    this._clearHistoryInspection();
     this._device = config.device;
     this._ids = entityMap(config.device.entities);
     this._signature = undefined;
@@ -328,14 +409,132 @@ class SmartherThermostat extends HTMLElement {
   set hass(hass) { this._hass = hass; this._render(); }
   connectedCallback() {
     this._timer = window.setInterval(() => { this._render(); if (["temperature", "humidity", "statistics"].includes(this._view)) this._loadHistory(); }, 15000);
+    this._visibilityListener = () => {
+      if (document.hidden) { this._resetTemperature(); this._clearHistoryInspection(); }
+      this._render(true);
+    };
+    document.addEventListener("visibilitychange", this._visibilityListener);
+    this._historyOutsideListener = event => {
+      if (!this._historyInspecting) return;
+      const path = event.composedPath();
+      if (!path.includes(this._historyChartNode) && !path.includes(this._historySummaryNode)) this._clearHistoryInspection();
+    };
+    document.addEventListener("pointerdown", this._historyOutsideListener);
     this._render();
   }
-  disconnectedCallback() { window.clearInterval(this._timer); }
+  disconnectedCallback() {
+    window.clearInterval(this._timer);
+    if (this._visibilityListener) document.removeEventListener("visibilitychange", this._visibilityListener);
+    if (this._historyOutsideListener) document.removeEventListener("pointerdown", this._historyOutsideListener);
+    this._visibilityListener = undefined;
+    this._historyOutsideListener = undefined;
+    this._clearHistoryInspection();
+    this._resetTemperature();
+  }
   _button(text, action, className = "") {
     const button = element("button", text, className); button.type = "button";
     button.addEventListener("click", action); return button;
   }
-  _activate(view) { this._view = view; this._error = undefined; this._render(true); if (["temperature", "humidity", "statistics"].includes(view)) this._loadHistory(); }
+  _activate(view) { this._clearHistoryInspection(); this._resetTemperature(); this._view = view; this._error = undefined; this._render(true); if (["temperature", "humidity", "statistics"].includes(view)) this._loadHistory(); }
+  _clearHistoryInspection() {
+    this._historyClearSelection?.();
+    this._historyInspecting = false;
+  }
+  _cancelTemperatureTimer() {
+    if (this._temperatureTimer !== undefined) window.clearTimeout(this._temperatureTimer);
+    this._temperatureTimer = undefined;
+  }
+  _cancelConfirmationTimer() {
+    if (this._confirmationTimer !== undefined) window.clearTimeout(this._confirmationTimer);
+    this._confirmationTimer = undefined;
+  }
+  _clearTemperatureHighlight() {
+    if (this._highlightTimer !== undefined) window.clearTimeout(this._highlightTimer);
+    this._highlightTimer = undefined;
+    this._highlightAnimation?.cancel();
+    this._highlightAnimation = undefined;
+    this._highlightPending = false;
+    this.shadowRoot?.querySelector(".target-value")?.removeAttribute("data-confirmed");
+  }
+  _resetTemperature() {
+    this._cancelTemperatureTimer();
+    this._cancelConfirmationTimer();
+    this._clearTemperatureHighlight();
+    this._draft = undefined;
+    this._draftMode = undefined;
+    this._temperatureRequest = undefined;
+    this._temperatureWarning = undefined;
+    this._temperatureDetail = false;
+  }
+  _editTemperature(value, schedule = false) {
+    if (this._busy || this._temperatureRequest || this._view !== "climate"
+      || gate(this._hass, this._ids.climate) !== "ready" || document.hidden) return;
+    this._cancelTemperatureTimer();
+    this._clearTemperatureHighlight();
+    this._temperatureWarning = undefined;
+    this._temperatureDetail = false;
+    this._draft = value;
+    this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
+    if (schedule) this._scheduleTemperature();
+  }
+  _scheduleTemperature() {
+    this._cancelTemperatureTimer();
+    const state = smartherState(this._hass, this._ids.climate), attr = state?.attributes || {};
+    if (this._busy || this._temperatureRequest || this._view !== "climate" || !this.isConnected || document.hidden
+      || gate(this._hass, this._ids.climate) !== "ready" || !isManual(state)
+      || this._draftMode !== attr.vendor_mode || changedTemperature(this._draft, attr) === null) return;
+    this._temperatureTimer = window.setTimeout(() => {
+      this._temperatureTimer = undefined;
+      return this._submitTemperature(true);
+    }, SETPOINT_DELAY_MS);
+  }
+  _submitTemperature(automatic = false) {
+    this._cancelTemperatureTimer();
+    const state = smartherState(this._hass, this._ids.climate), attr = state?.attributes || {};
+    const next = changedTemperature(this._draft, attr);
+    if (!this.isConnected || document.hidden || this._view !== "climate" || this._busy || this._temperatureRequest
+      || gate(this._hass, this._ids.climate) !== "ready" || next === null
+      || this._draftMode !== attr.vendor_mode || (automatic && !isManual(state))) return;
+    return this._command("climate", "set_temperature", this._ids.climate, { temperature: next });
+  }
+  _reconcileTemperature(state, status) {
+    if (status !== "ready" || this._view !== "climate" || document.hidden) {
+      this._resetTemperature();
+      return;
+    }
+    const attr = state?.attributes || {}, request = this._temperatureRequest;
+    if (request) {
+      // A different reported mode cancels an automatic adjustment; an
+      // explicit switch can legitimately transition from its old mode to Manual.
+      if (attr.vendor_mode !== request.mode && !isManual(state)) { this._resetTemperature(); return; }
+      if (request.sent && hasNewSetpoint(state, request)) {
+        this._resetTemperature();
+        this._highlightPending = true;
+      }
+      return;
+    }
+    if (this._draft !== undefined && this._draftMode !== attr.vendor_mode) { this._resetTemperature(); return; }
+    if (sameTemperature(this._draft, attr.temperature)) {
+      this._cancelTemperatureTimer();
+      this._draft = undefined;
+      this._draftMode = undefined;
+    }
+  }
+  _showTemperatureHighlight(center, announcement) {
+    if (!this._highlightPending) return;
+    this._highlightPending = false;
+    announcement.textContent = words(this._hass).temperatureConfirmed;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || typeof center.animate !== "function") {
+      // No animation with reduced motion, only a brief stationary highlight.
+      center.setAttribute("data-confirmed", "");
+      this._highlightTimer = window.setTimeout(() => { center.removeAttribute("data-confirmed"); this._highlightTimer = undefined; }, 1000);
+    } else {
+      this._highlightAnimation = center.animate([
+        { backgroundColor: "rgba(95,164,108,.20)", boxShadow: "0 0 0 3px rgba(95,164,108,.14)" },
+        { backgroundColor: "transparent", boxShadow: "0 0 0 3px transparent" },
+      ], { duration: 1000, easing: "ease-out" });
+    }
+  }
   _updateBoostTrack(track, countdown) {
     if (!track) return;
     const t = words(this._hass), label = this._hass.language?.startsWith("it") ? "Boost · minuti residui · scala 0–90 min" : "Boost · remaining minutes · scale 0–90 min";
@@ -357,15 +556,23 @@ class SmartherThermostat extends HTMLElement {
     const countdown = boostCountdown(this._hass, this._ids);
     // Update the countdown even while a focused field preserves its draft.
     this._updateBoostTrack(this.shadowRoot.querySelector(".boost-track"), countdown);
-    if (status !== "ready" || sameTemperature(this._draft, state?.attributes.temperature)) this._draft = undefined;
+    this._reconcileTemperature(state, status);
+    // Keep the same SVG and its pointer capture/focus while inspecting.
+    // The existing history refresh/cache continues; redraw after dismissal.
+    if (!force && this._historyInspecting && ["temperature", "humidity"].includes(this._view)) return;
+    if (force) this._clearHistoryInspection();
     const signature = JSON.stringify([this._hass.language, this._view, this._draft, this._boostMinutes, this._busy, this._error,
+      this._temperatureRequest, this._temperatureWarning, this._temperatureDetail,
       this._historyVersion, status, Math.floor(Date.now() / 15000), ...Object.values(this._ids).map(id => this._hass.states[id])]);
     if (!force && (signature === this._signature || (status === "ready" && !this._busy
       && ["INPUT", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)))) {
-      if (this._view === "climate") this._syncTemperatureApply();
+      if (this._view === "climate") this._syncTemperatureUI();
       return;
     }
     this._signature = signature;
+    this._historyClearSelection = undefined;
+    this._historyChartNode = undefined;
+    this._historySummaryNode = undefined;
     const t = words(this._hass), shell = element("article", undefined, "shell");
     const head = element("div", undefined, "head"), brand = icon("climate"); brand.classList.add("brand");
     head.append(brand, element("h2", this._device.title), element("span", t[state?.state] || t.unavailable, "mode-label"));
@@ -402,19 +609,49 @@ class SmartherThermostat extends HTMLElement {
     notice.append(element("span", undefined, `dot${live.key === "fresh" ? " fresh" : ""}`), document.createTextNode(
       `${status === "readOnly" ? t.readOnly : live.key === "retained" ? t.notLive : t[live.key]}${live.minutes !== undefined ? ` · ${live.minutes} ${t.ago}` : ""}`));
     footer.append(humidity, notice); shell.append(head, body, footer);
-    this.shadowRoot.replaceChildren(element("style", FACE_STYLE), shell);
-    if (this._view === "climate") this._syncTemperatureApply();
+    this._rendering = true;
+    try { this.shadowRoot.replaceChildren(element("style", FACE_STYLE), shell); }
+    finally { this._rendering = false; }
+    if (this._view === "climate") this._syncTemperatureUI();
   }
-  _syncTemperatureApply() {
-    const input = this.shadowRoot.querySelector("input"), apply = this.shadowRoot.querySelector(".temperature-apply");
+  _syncTemperatureUI() {
+    const root = this.shadowRoot, input = root.querySelector("input"), apply = root.querySelector(".temperature-apply");
     if (!input || !apply) return;
-    const attr = smartherState(this._hass, this._ids.climate)?.attributes || {};
+    const state = smartherState(this._hass, this._ids.climate), attr = state?.attributes || {};
     const ready = gate(this._hass, this._ids.climate) === "ready";
-    if (sameTemperature(this._draft, attr.temperature)) this._draft = undefined;
+    const locked = !ready || this._busy || Boolean(this._temperatureRequest);
+    const center = root.querySelector(".target-value"), warning = root.querySelector(".temperature-warning");
+    const detail = root.querySelector(".temperature-detail"), retry = root.querySelector(".temperature-retry");
+    const announcement = root.querySelector(".temperature-a11y"), t = words(this._hass);
+    if (!this._temperatureRequest && sameTemperature(this._draft, attr.temperature)) {
+      this._cancelTemperatureTimer();
+      this._draft = undefined;
+      this._draftMode = undefined;
+    }
     if (this._draft === undefined && number(input.value) !== number(attr.temperature)) input.value = number(attr.temperature) ?? "";
-    const pending = ready && changedTemperature(this._draft, attr) !== null;
-    apply.hidden = !this._temperatureSending && !pending;
-    apply.disabled = !pending || this._busy;
+    input.min = attr.min_temp; input.max = attr.max_temp; input.step = attr.target_temp_step || 0.1;
+    input.disabled = locked;
+    const value = number(input.value);
+    root.querySelector(".temperature-minus").disabled = root.querySelector(".temperature-plus").disabled = locked || value === null;
+    const changed = ready && changedTemperature(this._draft, attr) !== null && this._draftMode === attr.vendor_mode;
+    apply.hidden = locked || !changed || isManual(state) || Boolean(this._temperatureWarning);
+    apply.disabled = apply.hidden;
+    if (this._temperatureRequest) center.setAttribute("data-pending", "");
+    else center.removeAttribute("data-pending");
+    warning.hidden = !this._temperatureWarning;
+    warning.disabled = !ready || this._busy;
+    warning.setAttribute("aria-expanded", String(Boolean(this._temperatureWarning && this._temperatureDetail)));
+    const message = this._temperatureWarning ? t[this._temperatureWarning] : "";
+    warning.setAttribute("aria-label", message || t.failed);
+    warning.setAttribute("title", message);
+    root.querySelector(".temperature-warning-text").textContent = message;
+    detail.hidden = !this._temperatureWarning || !this._temperatureDetail;
+    retry.hidden = !changed;
+    retry.disabled = locked || !changed;
+    retry.textContent = isManual(state) ? t.retry : t.switchManual;
+    if (message && announcement.textContent !== message) announcement.textContent = message;
+    else if (!message && !this._highlightPending && announcement.textContent !== t.temperatureConfirmed) announcement.textContent = "";
+    this._showTemperatureHighlight(center, announcement);
   }
   _sensor(key) { return sameDevice(this._hass, this._ids.climate, this._ids[key]) ? displayState(this._hass, this._ids[key], words(this._hass).unknown) : words(this._hass).unknown; }
   _format(value, digits = 1) { return number(value) === null ? "—" : new Intl.NumberFormat(this._hass.language, { maximumFractionDigits: digits }).format(Number(value)); }
@@ -441,35 +678,44 @@ class SmartherThermostat extends HTMLElement {
     const adjust = (amount) => {
       const value = number(this._draft ?? this._hass.states[this._ids.climate]?.attributes.temperature);
       const attributes = this._hass.states[this._ids.climate]?.attributes || {};
-      if (value === null || gate(this._hass, this._ids.climate) !== "ready") return;
+      if (value === null || this._busy || this._temperatureRequest || gate(this._hass, this._ids.climate) !== "ready") return;
       const step = number(attributes.target_temp_step) || 0.1, min = number(attributes.min_temp), max = number(attributes.max_temp);
       if (min === null || max === null || step <= 0) return;
       // Move to the next valid step even after an off-step manual edit.
       const steps = (value - min) / step;
       const next = amount > 0 ? Math.floor(steps + 1e-6) + 1 : Math.ceil(steps - 1e-6) - 1;
-      this._draft = Math.round(Math.max(min, Math.min(max, min + next * step)) * 1000) / 1000;
+      this._editTemperature(Math.round(Math.max(min, Math.min(max, min + next * step)) * 1000) / 1000, true);
       this._render(true);
     };
-    const minus = this._button(undefined, () => adjust(-1), "round"), plus = this._button(undefined, () => adjust(1), "round");
+    const minus = this._button(undefined, () => adjust(-1), "round temperature-minus"), plus = this._button(undefined, () => adjust(1), "round temperature-plus");
     minus.append(icon("minus")); plus.append(icon("plus")); minus.setAttribute("aria-label", t.decrease); plus.setAttribute("aria-label", t.increase);
     minus.disabled = plus.disabled = status !== "ready" || this._busy || target === null;
     const center = element("div", undefined, "target-value"), input = element("input");
     input.type = "number"; input.min = attr.min_temp; input.max = attr.max_temp; input.step = attr.target_temp_step || 0.1; input.value = target ?? "";
     input.disabled = status !== "ready" || this._busy; input.setAttribute("aria-label", t.setpoint);
-    // Update only the button while typing: rebuilding the shadow DOM here
-    // would lose the focused field and its caret.
-    input.addEventListener("input", () => { this._draft = input.value; this._syncTemperatureApply(); });
-    const submit = () => {
-      const current = smartherState(this._hass, this._ids.climate)?.attributes || {};
-      const next = changedTemperature(this._draft, current);
-      if (next === null || this._busy || gate(this._hass, this._ids.climate) !== "ready") return;
-      return this._command("climate", "set_temperature", this._ids.climate, { temperature: next });
-    };
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); return submit(); } });
-    center.append(element("label", t.target), input, element("span", unit)); targetRow.append(minus, center, plus); view.append(targetRow);
-    const slot = element("div", undefined, "temperature-apply-slot");
-    const apply = this._button(this._temperatureSending ? t.pending : t.apply, submit, "apply temperature-apply");
-    apply.hidden = true; apply.disabled = true; slot.append(apply); view.append(slot);
+    // Typing alone never starts a timer: a partially entered number may
+    // already be valid. Enter commits in Manual; blur starts the quiet delay.
+    input.addEventListener("input", () => { this._editTemperature(input.value); this._syncTemperatureUI(); });
+    input.addEventListener("blur", () => {
+      if (!this._rendering && this.shadowRoot.querySelector("input") === input && !this._temperatureWarning) this._scheduleTemperature();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); return this._submitTemperature(true); }
+    });
+    const label = element("label", t.target);
+    const warning = this._button(undefined, () => { this._temperatureDetail = !this._temperatureDetail; this._syncTemperatureUI(); }, "temperature-warning");
+    warning.append(icon("warning")); warning.hidden = true;
+    label.append(warning);
+    const announcement = element("span", undefined, "temperature-a11y");
+    announcement.setAttribute("role", "status"); announcement.setAttribute("aria-live", "polite");
+    center.append(label, input, element("span", unit), announcement); targetRow.append(minus, center, plus); view.append(targetRow);
+    const apply = this._button(t.switchManual, () => this._submitTemperature(), "apply temperature-apply");
+    apply.hidden = true; apply.disabled = true; view.append(apply);
+    const detail = element("div", undefined, "temperature-detail");
+    detail.hidden = true;
+    const retry = this._button(t.retry, () => this._submitTemperature(), "temperature-retry");
+    const dismiss = this._button(t.dismiss, () => { this._resetTemperature(); this._render(true); });
+    detail.append(element("div", "", "temperature-warning-text"), retry, dismiss); view.append(detail);
     const modes = element("div", undefined, "modes");
     for (const mode of ["off", "heat", "auto"]) {
       const button = this._button(t[mode], () => this._command("climate", "set_hvac_mode", this._ids.climate, { hvac_mode: mode }));
@@ -519,34 +765,169 @@ class SmartherThermostat extends HTMLElement {
   }
   _chart(view) {
     const t = words(this._hass), stats = this._view === "statistics", cached = this._history[stats ? "statistics" : "chart"];
-    const title = element("div", undefined, "view-title"); title.append(element("h3", stats ? t.heating : t[this._view]), element("span", stats ? t.week : t.day, "period")); view.append(title);
+    const title = element("div", undefined, "view-title");
+    const period = element("span", stats ? t.week : t.day, stats ? "period" : "period history-readout");
+    title.append(element("h3", stats ? t.heating : t[this._view]), period); view.append(title);
     if (!cached || cached.error) {
       view.append(element("div", !cached ? t.loadingHistory : t.noHistory, "empty"));
       if (cached?.error) view.append(this._button(t.retry, () => this._loadHistory(true), "secondary")); return;
     }
     if (stats) { this._statistics(view, cached); return; }
-    const humidity = this._view === "humidity", id = humidity ? this._ids.humidity : this._ids.climate, unit = humidity ? "%" : this._hass.config?.unit_system?.temperature || "°C";
-    const points = historyRows(cached.data?.[id]).map(row => ({ time: Math.max(cached.start, row.time), value: ["unknown", "unavailable"].includes(row.state) ? null : number(humidity ? row.state : row.attributes.current_temperature) }));
-    const values = points.map(p => p.value).filter(v => v !== null);
-    if (!values.length) { view.append(element("div", t.emptyHistory, "empty")); return; }
-    const min = values.reduce((a, b) => Math.min(a, b), Infinity), max = values.reduce((a, b) => Math.max(a, b), -Infinity), span = Math.max(max - min, humidity ? 4 : 1), low = min - span * 0.2, high = max + span * 0.2;
-    const chart = element("div", undefined, "chart"), svg = svgNode("svg", { viewBox: "0 0 300 170", role: "img", "aria-label": `${t[this._view]} · ${t.day}` });
-    const color = humidity ? "#76acc8" : "#e9a04f", y = v => 135 - (v - low) / (high - low) * 110;
-    for (let i = 0; i < 4; i++) { const yy = 20 + i * 38; svg.append(svgNode("line", { x1: 10, y1: yy, x2: 290, y2: yy, stroke: "var(--divider-color,#eef0f2)", "stroke-width": 1 })); }
+    const humidity = this._view === "humidity";
+    const id = humidity ? this._ids.humidity : this._ids.climate;
+    const unit = humidity ? "%" : this._hass.config?.unit_system?.temperature || "°C";
+    const points = historyChartPoints(cached.data?.[id], cached.start, cached.end, humidity);
+    let minIndex = -1, maxIndex = -1;
+    points.forEach((point, index) => {
+      if (point.value === null) return;
+      if (minIndex < 0 || point.value < points[minIndex].value) minIndex = index;
+      if (maxIndex < 0 || point.value > points[maxIndex].value) maxIndex = index;
+    });
+    if (minIndex < 0 || !(cached.end > cached.start)) { view.append(element("div", t.emptyHistory, "empty")); return; }
+    const { low, high, ticks } = historyScale(points[minIndex].value, points[maxIndex].value, humidity);
+    const chart = element("div", undefined, "chart"), color = humidity ? "#76acc8" : "#e9a04f";
+    const width = 320, height = 180, left = 43, right = 308, top = 14, bottom = 148;
+    const x = time => left + (time - cached.start) / (cached.end - cached.start) * (right - left);
+    const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+    const svg = svgNode("svg", { viewBox: `0 0 ${width} ${height}`, class: "history-chart", tabindex: 0,
+      role: "slider", "aria-label": `${t[this._view]} · ${t.day} · ${t.chartInspect}`,
+      "aria-valuemin": 0, "aria-valuemax": points.length - 1, "aria-orientation": "horizontal" });
+    const textColor = "var(--secondary-text-color,#9098a0)";
+    const zone = this._hass.config?.time_zone;
+    const clock = new Intl.DateTimeFormat(this._hass.language, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone });
+    const stamp = new Intl.DateTimeFormat(this._hass.language, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone, timeZoneName: "shortOffset" });
+    const reading = point => point.value === null ? t.noSample : `${this._format(point.value)} ${unit}`;
+    for (const tick of ticks) {
+      const yy = y(tick);
+      svg.append(svgNode("line", { x1: left, y1: yy, x2: right, y2: yy, stroke: "var(--divider-color,#eef0f2)", "stroke-width": 1 }));
+      svg.append(svgNode("text", { x: left - 6, y: yy + 4, "text-anchor": "end", fill: textColor, "font-size": 12, "data-part": "y-tick" }, `${this._format(tick)}${humidity ? "%" : "°"}`));
+    }
     let segment = [];
     const flush = () => {
       if (segment.length > 1) {
-        svg.append(svgNode("polygon", { points: `${segment[0].split(",")[0]},140 ${segment.join(" ")} ${segment[segment.length - 1].split(",")[0]},140`, fill: color, "fill-opacity": 0.12 }));
-        svg.append(svgNode("polyline", { points: segment.join(" "), fill: "none", stroke: color, "stroke-width": 2.2, "stroke-linejoin": "round" }));
-      } else if (segment.length) { const [cx, cy] = segment[0].split(","); svg.append(svgNode("circle", { cx, cy, r: 3, fill: color })); }
+        const coords = segment.map(point => `${x(point.time)},${y(point.value)}`).join(" ");
+        svg.append(svgNode("polygon", { points: `${x(segment[0].time)},${bottom} ${coords} ${x(segment.at(-1).time)},${bottom}`, fill: color, "fill-opacity": .12 }));
+        svg.append(svgNode("polyline", { points: coords, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-linejoin": "round" }));
+      } else if (segment.length) {
+        svg.append(svgNode("circle", { cx: x(segment[0].time), cy: y(segment[0].value), r: 3, fill: color }));
+      }
       segment = [];
     };
-    for (const point of points) { if (point.value === null) { flush(); continue; } segment.push(`${10 + (point.time - cached.start) / (cached.end - cached.start) * 280},${y(point.value)}`); } flush();
-    const formatTime = time => new Intl.DateTimeFormat(this._hass.language, { hour: "2-digit", minute: "2-digit", timeZone: this._hass.config?.time_zone }).format(time);
-    svg.append(svgNode("text", { x: 10, y: 160, fill: "var(--secondary-text-color,#9098a0)", "font-size": 9 }, formatTime(cached.start)), svgNode("text", { x: 290, y: 160, "text-anchor": "end", fill: "var(--secondary-text-color,#9098a0)", "font-size": 9 }, formatTime(cached.end)));
+    for (const point of points) {
+      if (point.value === null) flush(); else segment.push(point);
+    }
+    flush();
+    for (let i = 0; i < 4; i++) {
+      const time = cached.start + (cached.end - cached.start) * i / 3;
+      svg.append(svgNode("text", { x: x(time), y: 170, "text-anchor": i === 0 ? "start" : i === 3 ? "end" : "middle",
+        fill: textColor, "font-size": 12, "data-part": "x-tick" }, clock.format(time)));
+    }
+    for (const index of new Set([minIndex, maxIndex])) {
+      const point = points[index];
+      svg.append(svgNode("circle", { cx: x(point.time), cy: y(point.value), r: 3.3, fill: "var(--card-background-color,#fff)",
+        stroke: color, "stroke-width": 1.6, "data-part": "extreme" }));
+    }
+    const cursor = svgNode("g", { display: "none", "pointer-events": "none", "aria-hidden": "true", "data-part": "cursor" });
+    const guide = svgNode("line", { y1: top, y2: bottom, stroke: textColor, "stroke-width": 1, "stroke-dasharray": "3 3" });
+    const dot = svgNode("circle", { r: 4.5, fill: color, stroke: "var(--card-background-color,#fff)", "stroke-width": 2 });
+    cursor.append(guide, dot); svg.append(cursor);
     chart.append(svg); view.append(chart);
-    const summary = element("div", undefined, "summary");
-    for (const [name, value] of [[t.minimum, min], [t.maximum, max]]) { const item = element("div", name); item.append(element("strong", `${this._format(value)} ${unit}`)); summary.append(item); } view.append(summary);
+    const summary = element("div", undefined, "summary history-summary");
+    this._historyChartNode = svg;
+    this._historySummaryNode = summary;
+    let selected = -1, activePointer = null;
+    const setAccessibleValue = index => {
+      const point = points[index];
+      svg.setAttribute("aria-valuenow", index);
+      svg.setAttribute("aria-valuetext", `${reading(point)} · ${stamp.format(point.recordedAt)}`);
+    };
+    const show = index => {
+      selected = index;
+      this._historyInspecting = true;
+      const point = points[index], xx = x(point.time);
+      cursor.removeAttribute("display");
+      guide.setAttribute("x1", xx); guide.setAttribute("x2", xx);
+      if (point.value === null) dot.setAttribute("display", "none");
+      else {
+        dot.removeAttribute("display");
+        dot.setAttribute("cx", xx); dot.setAttribute("cy", y(point.value));
+      }
+      period.textContent = `${reading(point)} · ${clock.format(point.recordedAt)}`;
+      period.setAttribute("data-selected", "");
+      period.setAttribute("title", stamp.format(point.recordedAt));
+      setAccessibleValue(index);
+    };
+    const releasePointer = () => {
+      const pointer = activePointer;
+      activePointer = null;
+      if (pointer !== null && svg.hasPointerCapture?.(pointer)) svg.releasePointerCapture(pointer);
+    };
+    const clear = () => {
+      releasePointer();
+      selected = -1;
+      this._historyInspecting = false;
+      cursor.setAttribute("display", "none");
+      period.textContent = t.day;
+      period.removeAttribute("data-selected"); period.removeAttribute("title");
+      setAccessibleValue(points.length - 1);
+    };
+    this._historyClearSelection = clear;
+    setAccessibleValue(points.length - 1);
+    const inspect = (event, clamp = false) => {
+      const bounds = svg.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const xx = (event.clientX - bounds.left) * width / bounds.width;
+      const yy = (event.clientY - bounds.top) * height / bounds.height;
+      if (!clamp && (xx < left || xx > right || yy < top || yy > bottom)) { clear(); return; }
+      const time = cached.start + Math.max(0, Math.min(1, (xx - left) / (right - left))) * (cached.end - cached.start);
+      show(nearestHistoryIndex(points, time));
+    };
+    svg.addEventListener("pointermove", event => {
+      if (activePointer !== null) {
+        if (event.pointerId === activePointer) inspect(event, true);
+      } else if (event.pointerType !== "touch") inspect(event);
+    });
+    svg.addEventListener("pointerdown", event => {
+      if (event.isPrimary === false || activePointer !== null || event.button > 0) return;
+      const bounds = svg.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const xx = (event.clientX - bounds.left) * width / bounds.width;
+      const yy = (event.clientY - bounds.top) * height / bounds.height;
+      if (xx < left || xx > right || yy < top || yy > bottom) { clear(); return; }
+      svg.focus?.({ preventScroll: true });
+      if (event.pointerType === "touch" || event.pointerType === "pen") {
+        activePointer = event.pointerId;
+        try { svg.setPointerCapture?.(activePointer); } catch { /* pointer may have ended */ }
+      }
+      inspect(event, activePointer !== null);
+    });
+    svg.addEventListener("pointerup", event => { if (event.pointerId === activePointer) releasePointer(); });
+    svg.addEventListener("pointercancel", event => { if (event.pointerId === activePointer) clear(); });
+    svg.addEventListener("lostpointercapture", event => { if (event.pointerId === activePointer) clear(); });
+    svg.addEventListener("pointerleave", event => { if (activePointer === null && event.pointerType === "mouse") clear(); });
+    svg.addEventListener("focus", () => { if (selected < 0) show(points.length - 1); });
+    svg.addEventListener("blur", clear);
+    svg.addEventListener("keydown", event => {
+      if (event.key === "Escape") { event.preventDefault(); clear(); return; }
+      let next = selected < 0 ? points.length - 1 : selected;
+      if (event.key === "ArrowLeft" || event.key === "ArrowDown") next--;
+      else if (event.key === "ArrowRight" || event.key === "ArrowUp") next++;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = points.length - 1;
+      else return;
+      event.preventDefault();
+      show(Math.max(0, Math.min(points.length - 1, next)));
+    });
+    for (const [name, index] of [[t.minimum, minIndex], [t.maximum, maxIndex]]) {
+      const point = points[index];
+      const item = this._button(name, () => show(index), "history-extreme");
+      item.append(element("strong", reading(point)), element("small", clock.format(point.recordedAt)));
+      item.setAttribute("aria-label", `${name} · ${reading(point)} · ${stamp.format(point.recordedAt)}`);
+      item.setAttribute("title", stamp.format(point.recordedAt));
+      item.addEventListener("blur", clear);
+      summary.append(item);
+    }
+    view.append(summary);
   }
   _statistics(view, cached) {
     const t = words(this._hass), days = recordedHeating(cached.data?.[this._ids.climate] || [], cached.end, this._hass.config?.time_zone || "UTC");
@@ -566,12 +947,22 @@ class SmartherThermostat extends HTMLElement {
     days.forEach((day, index) => {
       const x = 8 + index * 42, height = day.heating / max * 75;
       svg.append(svgNode("rect", { x, y: 100 - Math.max(2, height), width: 24, height: Math.max(2, height), rx: 4, fill: day.known ? "#9cb798" : "var(--divider-color,#e8ebed)" }));
-      svg.append(svgNode("text", { x: x + 12, y: 92 - height, "text-anchor": "middle", "font-size": 9, fill: "var(--secondary-text-color,#889099)" }, day.known ? String(Math.round(day.heating / 60000)) : "—"));
+      // Keep the text above its bar and clear of the horizontal mean line.
+      // The 9px labels occupy approximately 9px above the baseline; leave
+      // additional clearance for descenders and the dashed stroke.
+      let labelY = 92 - height;
+      if (averageY >= labelY - 11 && averageY <= labelY + 4) {
+        labelY = Math.min(labelY, averageY - 4);
+      }
+      svg.append(svgNode("text", { x: x + 12, y: labelY, "text-anchor": "middle", "font-size": 9, fill: "var(--secondary-text-color,#889099)" }, day.known ? formatBarRuntime(day.heating) : "—"));
       svg.append(svgNode("text", { x: x + 12, y: 122, "text-anchor": "middle", "font-size": 9, fill: "var(--secondary-text-color,#889099)" }, new Intl.DateTimeFormat(this._hass.language, { weekday: "short", timeZone: "UTC" }).format(new Date(day.day + "T12:00:00Z"))));
     }); view.append(svg, element("p", `${t.recorded} · ${t.averageLine}`, "blocked"));
   }
   async _command(domain, service, entityId, data = {}) {
     const climate = this._hass.states[this._ids.climate], attr = climate?.attributes || {}, target = this._hass.states[entityId];
+    const temperatureCommand = domain === "climate" && service === "set_temperature";
+    if (this._busy || (temperatureCommand && this._temperatureRequest)) return;
+    if (temperatureCommand) this._cancelTemperatureTimer(); else this._resetTemperature();
     let valid = false;
     if (domain === "climate" && entityId === this._ids.climate) {
       if (service === "set_temperature") valid = Number.isFinite(data.temperature) && changedTemperature(data.temperature, attr) !== null;
@@ -583,13 +974,41 @@ class SmartherThermostat extends HTMLElement {
     }
     if (this._busy || gate(this._hass, this._ids.climate) !== "ready" || !entityId?.startsWith(`${domain}.`)
       || !valid || !controlAvailable(target) || !sameDevice(this._hass, this._ids.climate, entityId)) {
-      this._error = "failed"; this._render(true); return;
+      if (temperatureCommand) this._temperatureWarning = "temperatureFailed"; else this._error = "failed";
+      this._render(true); return;
     }
-    this._busy = true; this._temperatureSending = domain === "climate" && service === "set_temperature";
+    let request;
+    if (temperatureCommand) {
+      this._clearTemperatureHighlight();
+      this._draft = data.temperature;
+      this._draftMode = attr.vendor_mode;
+      this._temperatureWarning = undefined;
+      this._temperatureDetail = false;
+      request = { value: data.temperature, before: attr.last_live_setpoint_message, mode: attr.vendor_mode, sent: false };
+      this._temperatureRequest = request;
+    }
+    this._busy = true;
     this._error = undefined; this._render(true);
-    try { await this._hass.callService(domain, service, { ...data, entity_id: entityId }); this._draft = undefined; }
-    catch { this._error = "failed"; }
-    finally { this._busy = false; this._temperatureSending = false; this._render(true); }
+    try {
+      await this._hass.callService(domain, service, { ...data, entity_id: entityId });
+      if (request && this._temperatureRequest === request) {
+        request.sent = true;
+        this._confirmationTimer = window.setTimeout(() => {
+          if (this._temperatureRequest !== request) return;
+          this._confirmationTimer = undefined;
+          this._temperatureRequest = undefined;
+          this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
+          this._temperatureWarning = "temperatureTimeout";
+          this._render(true);
+        }, SETPOINT_CONFIRM_MS);
+      }
+    } catch {
+      if (request && this._temperatureRequest === request) {
+        this._temperatureRequest = undefined;
+        this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
+        this._temperatureWarning = "temperatureFailed";
+      } else if (!temperatureCommand) this._error = "failed";
+    } finally { this._busy = false; this._render(true); }
   }
 }
 

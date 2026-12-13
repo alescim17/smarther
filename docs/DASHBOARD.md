@@ -55,20 +55,45 @@ native card's internal CSS. It looks and works the same on direct/cold entry and
 after visiting a dashboard; no dashboard-runtime prerequisite or third-party
 frontend package is required.
 
-Use +/- or type a target. **Apply** appears only for a valid target that differs
-from the latest reported setpoint, and disappears when the change is reverted.
-Enter submits the same explicit change; unchanged or invalid values send no
-command. While sending, the button is disabled. A failed request retains the
-draft for retry. A successful service request is not a device acknowledgement.
-Selecting a program
-also requires **Apply**. In the Boost view, choosing 30/60/90 minutes is local;
+In Manual mode, +/- adjusts the displayed target immediately and sends the
+last valid changed value once, two seconds after the last touch. Typing alone
+does not send: Enter commits in Manual, or leaving the field starts the same
+two-second delay. Reverting the edit, changing mode, hiding or leaving the
+panel before the delay ends cancels the scheduled send. Outside Manual (Auto,
+Off, Boost), explicitly choose **Switch to Manual** to apply a changed target,
+because the legacy set-temperature command also changes mode.
+
+There is no normal Apply row, countdown or visible status text for Manual
+adjustments. During the service call and up to 20 seconds of confirmation
+waiting, the requested target stays visible with subdued styling and target
+editing is disabled. Other mode actions remain available once the service
+call returns. A single subtle one-second highlight appears only after a new
+matching live setpoint is observed in Manual; reduced motion uses a stationary
+highlight. The integration records when an explicit non-retained setpoint
+field was received, independently from partial ambient/humidity messages.
+A service return alone is not device confirmation, and a matching observation
+is not a correlated protocol acknowledgement. Failure or confirmation timeout
+shows a small warning icon; tap for details and an explicit retry if the
+target still differs, or dismiss to return to the reported value. No automatic
+retry. The requested value is local UI state, not an optimistic HA state update.
+
+Selecting a program still requires **Apply**. In the Boost view, choosing 30/60/90 minutes is local;
 **Start Boost** sends the explicit request. Mode and cancel actions require a
 click. Commands recheck read-only, availability, device mapping
-and valid values at the gesture boundary. State is never updated optimistically.
+and valid values at the gesture/dispatch boundary. State is never updated optimistically.
 
 Temperature and humidity use Home Assistant's authenticated history API for the
-last 24 hours. Minima/maxima describe recorded samples. Unknown/unavailable data
-remain gaps rather than zero values. No chart data are generated in production.
+last 24 hours. Both charts display a numeric vertical scale and intermediate
+local-time labels. Hover with a mouse, or tap/drag with a finger, to inspect
+the nearest recorded sample with a vertical cursor, value and time in the
+existing chart heading. Touch selection remains visible until dismissed;
+leaving the plot with the mouse, clicking outside, or Escape clears it.
+The graph is also keyboard-accessible (arrow keys, Home and End).
+Minima/maxima display their recorded times, are marked with small dots and
+can be selected directly. Only recorded readings are selected, not interpolated
+values; an initial carry-in state keeps its recorded timestamp, and explicitly
+unknown/unavailable intervals remain gaps rather than zero values. The same
+24-hour history request/cache is reused. No chart data are generated in production.
 
 ![Example temperature history with synthetic data](images/panel-temperature-history.png)
 
@@ -81,7 +106,10 @@ and adds the total and daily average for the seven calendar dates (including
 today, which is still in progress). The average divides recorded runtime by
 the number of dates with usable data, not by seven when dates are missing;
 a known zero counts as a day with data. Coverage is shown as days with data
-out of seven, and a dashed line marks the average. Labels say **recorded minutes**: partial
+out of seven, and a dashed line marks the average. Daily bar labels show
+minutes below one hour and compact hours/minutes for longer durations (for
+example, `45 min`, `1h35m`, `6h40m`). They remain clear of the average line.
+The heading for today retains recorded minutes. The legend says **recorded runtime**: partial
 history must not be read as complete physical runtime or energy consumption.
 Before this integration has recorded those attributes, older days may have no
 usable samples. No statistics sensors or recorder data are created or rewritten.
@@ -126,12 +154,25 @@ abilita comandi e non modifica le dashboard personali.
 
 Il pannello include temperatura, modalità, programma, Boost e telemetria. La grafica riprende il quadrante della card originale, con scorciatoie laterali,
 grafici temperatura/umidità e statistiche dei minuti di riscaldamento registrati.
+I grafici delle ultime 24 ore mostrano scala numerica e orari intermedi:
+con mouse o tocco/trascinamento si esplorano le rilevazioni effettive,
+visualizzando valore e orario nella testata e un cursore verticale.
+Minima e massima hanno orario e punto selezionabile; i dati mancanti
+restano distinti dai valori a zero.
 Le statistiche mantengono il totale di oggi e mostrano totale e media giornaliera
 delle ultime sette date locali, oggi compreso (in corso). La media considera
 solo i giorni con dati utilizzabili, anche quelli con zero riscaldamento; i
-giorni mancanti non valgono zero. Il pulsante Applica per la temperatura compare
-solo per una modifica valida del setpoint e scompare se viene annullata; Invio
-conferma la stessa modifica. In caso di errore il valore resta modificabile.
+giorni mancanti non valgono zero. Le etichette delle barre usano i minuti
+sotto un'ora e ore/minuti in formato compatto per durate maggiori, ad esempio
+`1h35m`; il totale di oggi resta in minuti. In Manuale, +/- invia l'ultimo setpoint
+valido dopo due secondi dall'ultima modifica, senza pulsante Applica, conto
+alla rovescia o riga di stato. Per la digitazione, Invio conferma in Manuale
+oppure l'uscita dal campo avvia l'attesa; fuori Manuale occorre **Passa a Manuale**.
+Se arriva un nuovo setpoint live corrispondente, un singolo highlight discreto
+segnala il riscontro. Durante l'attesa il valore richiesto resta visibile e
+non si inviano comandi temperatura concorrenti; dopo 20 secondi senza conferma
+o in caso di errore compare un'icona con dettagli e possibilità di riprovare
+quando il valore differisce ancora. Nessun reinvio automatico.
 Funziona allo stesso modo anche all’apertura diretta. Sola lettura e
 indisponibilità impediscono i comandi; la telemetria obsoleta viene segnalata,
 ma non blocca i comandi se è stato osservato uno stato valido.
