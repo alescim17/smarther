@@ -199,6 +199,9 @@ async function main() {
     assert.ok(scale.ticks.length>=3&&scale.ticks.length<=5,'Readable tick count');
     if(humidity)assert.ok(scale.low>=0&&scale.high<=100,'Humidity axis stays physical');
   }
+  assert.equal(vm.runInContext('nearestHistoryIndex([{time:0,value:null},{time:10,value:22}],20)',context),1,'After the final known sample, do not snap back to an earlier gap');
+  assert.equal(vm.runInContext('nearestHistoryIndex([{time:0,value:22},{time:10,value:null}],20)',context),1,'A final reported gap is still missing');
+  assert.equal(vm.runInContext('nearestHistoryIndex([{time:0,value:22},{time:10,value:null},{time:20,value:23}],19)',context),1,'Do not cross an explicitly missing interval before its end');
   assert.equal(calls.length,0,'History chart interactions never send thermostat services');
   assert.equal(queries.length,queryCount,'Both interactive views reuse the same cache');
   widget._activate('boost');

@@ -215,6 +215,7 @@ function historyScale(min, max, humidity) {
   return { low, high, ticks };
 }
 function nearestHistoryIndex(points, time) {
+  if (time >= points.at(-1).time) return points.length - 1;
   let lo = 0, hi = points.length - 1;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
