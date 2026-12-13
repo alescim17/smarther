@@ -100,7 +100,7 @@ compatible native version for rollback.
 
 ## Automatic Smarther panel
 
-![Smarther sidebar panel with two synthetic thermostats and an active Boost countdown](docs/images/panel-two-thermostats.png)
+![Desktop overview of a Smarther thermostat in Manual mode](docs/images/screenshots/overview-main-desktop.png)
 
 *Isolated demonstration with synthetic devices and readings.*
 
@@ -119,9 +119,23 @@ or stale intervals are excluded rather than counted as heating.
 The red Boost bar shows remaining time on a 0–90 minute scale and empties as
 the reported end time approaches.
 
-![Temperature history in the Smarther panel](docs/images/panel-temperature-history.png)
+Temperature and humidity history show recorded values, local times, and selectable
+minimum and maximum readings. Hover, touch, or use the keyboard to inspect a point.
 
-*Example temperature history with synthetic data.*
+![Temperature history with a selected reading](docs/images/screenshots/temperature-history-desktop.png)
+
+![Humidity history with a selected reading](docs/images/screenshots/humidity-history-desktop.png)
+
+Heating statistics include today's runtime, the seven-day total, and the daily
+average for days with data.
+
+![Seven-day heating statistics](docs/images/screenshots/heating-statistics-desktop.png)
+
+The panel also adapts to a mobile viewport.
+
+![Smarther overview on mobile](docs/images/screenshots/mobile-view.png)
+
+*All screenshots use synthetic devices and readings.*
 
 This is a self-contained widget close to HA's native thermostat appearance,
 with the same rendering on direct entry and after browsing dashboards. No
