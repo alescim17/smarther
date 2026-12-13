@@ -6,11 +6,11 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from hashlib import sha256
 import logging
-from zoneinfo import ZoneInfo
 
 from homeassistant.components import mqtt
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_ENABLE_CONTROLS, CONF_TOPIC_PREFIX
 from .protocol import (
@@ -169,7 +169,7 @@ class SmartherMqttHub:
         await self._publish(command_program(program))
 
     async def async_boost(self, duration: int) -> None:
-        now = datetime.now(ZoneInfo(self.hass.config.time_zone))
+        now = dt_util.now()
         await self._publish(command_boost(duration, now))
 
     async def async_cancel_boost(self) -> None:
