@@ -442,7 +442,12 @@ class SmartherThermostat extends HTMLElement {
       const value = number(this._draft ?? this._hass.states[this._ids.climate]?.attributes.temperature);
       const attributes = this._hass.states[this._ids.climate]?.attributes || {};
       if (value === null || gate(this._hass, this._ids.climate) !== "ready") return;
-      this._draft = Math.round(Math.max(attributes.min_temp, Math.min(attributes.max_temp, value + amount * (number(attributes.target_temp_step) || 0.1))) * 1000) / 1000;
+      const step = number(attributes.target_temp_step) || 0.1, min = number(attributes.min_temp), max = number(attributes.max_temp);
+      if (min === null || max === null || step <= 0) return;
+      // Move to the next valid step even after an off-step manual edit.
+      const steps = (value - min) / step;
+      const next = amount > 0 ? Math.floor(steps + 1e-6) + 1 : Math.ceil(steps - 1e-6) - 1;
+      this._draft = Math.round(Math.max(min, Math.min(max, min + next * step)) * 1000) / 1000;
       this._render(true);
     };
     const minus = this._button(undefined, () => adjust(-1), "round"), plus = this._button(undefined, () => adjust(1), "round");

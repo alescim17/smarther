@@ -212,6 +212,10 @@ async function main() {
   const minus=()=>find(widget.shadowRoot,n=>n['aria-label']==='Decrease target temperature');
   plus().listeners.click(); assert.equal(getApply().hidden,false);
   minus().listeners.click(); assert.equal(getApply().hidden,true,'Reverting +/- hides Apply');
+  type('20.05'); plus().listeners.click();
+  assert.equal(Number(getInput().value),20.1,'Plus recovers to the next valid step'); assert.equal(getApply().hidden,false);
+  type('20.05'); minus().listeners.click();
+  assert.equal(Number(getInput().value),20,'Minus recovers to the previous valid step'); assert.equal(getApply().hidden,true);
   type('23'); const originalService=hass.callService;
   hass.callService=async()=>{throw Error('synthetic refusal');};
   await getApply().listeners.click();
