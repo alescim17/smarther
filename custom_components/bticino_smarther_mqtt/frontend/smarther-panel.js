@@ -210,7 +210,8 @@ function historyScale(min, max, humidity) {
   const high = humidity ? Math.min(100, Math.ceil(upper / step) * step) : Math.ceil(upper / step) * step;
   const ticks = [];
   for (let i = Math.ceil(low / step - 1e-8); i <= Math.floor(high / step + 1e-8); i++) {
-    ticks.push(Math.round(i * step * 1e6) / 1e6);
+    // Math.ceil near zero can return -0; numeric axes must display plain 0.
+    ticks.push(Math.round(i * step * 1e6) / 1e6 || 0);
   }
   return { low, high, ticks };
 }

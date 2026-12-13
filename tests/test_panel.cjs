@@ -186,6 +186,8 @@ async function main() {
   widget._activate('humidity'); bindBounds();
   assert.equal(readout().textContent,'Last 24 hours','View change clears cursor');
   assert.ok(collect(graph(),n=>n['data-part']==='y-tick').every(n=>n.textContent.endsWith('%')));
+  assert.ok(collect(graph(),n=>n['data-part']==='y-tick').some(n=>n.textContent==='0%'),'Zero humidity axis tick is not negative zero');
+  assert.ok(collect(graph(),n=>n['data-part']==='y-tick').every(n=>n.textContent!=='-0%'));
   graph().listeners.pointermove(pointEvent(1));
   assert.equal(readout().textContent,'0 % · 10:00','Real zero humidity is not missing');
   graph().listeners.pointermove(pointEvent(9));
@@ -197,6 +199,7 @@ async function main() {
     const scale=vm.runInContext(`historyScale(${low},${high},${humidity})`,context);
     assert.ok(scale.high>scale.low && scale.low<=low && scale.high>=high);
     assert.ok(scale.ticks.length>=3&&scale.ticks.length<=5,'Readable tick count');
+    assert.ok(scale.ticks.every(tick=>!Object.is(tick,-0)),'Normalize negative zero on numeric axes');
     if(humidity)assert.ok(scale.low>=0&&scale.high<=100,'Humidity axis stays physical');
   }
   assert.equal(vm.runInContext('nearestHistoryIndex([{time:0,value:null},{time:10,value:22}],20)',context),1,'After the final known sample, do not snap back to an earlier gap');

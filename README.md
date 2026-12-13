@@ -17,9 +17,11 @@ of the remote MQTT service; service terms and broker-side limits may apply.
 
 ## Compatibility
 
-The current release is **v0.1.2**. It includes an automatically registered Smarther
-sidebar panel with one thermostat card per visible device, temperature and
-humidity history charts, recorded heating statistics and a Boost countdown.
+This source version is **v0.1.3**. It includes an automatically registered Smarther
+sidebar panel with one thermostat card per visible device, interactive temperature
+and humidity history charts, seven-day recorded heating statistics with totals
+and daily average, a Boost countdown, and debounced manual temperature control
+with live setpoint confirmation.
 See [panel guide](docs/DASHBOARD.md).
 
 - **Smarther V1:** MQTT compatibility was verified on one first-generation
