@@ -23,7 +23,7 @@ const TEXT = {
     loading: "Loading thermostats…", none: "No visible thermostats. Check availability, panel visibility and your entity permissions.",
     loadFailed: "Thermostats could not be loaded.", retry: "Retry", menu: "Open sidebar",
     current: "Current temperature", target: "Target", setpoint: "Target temperature", views: "Thermostat views", statistics: "Statistics", info: "Info", decrease: "Decrease target temperature", increase: "Increase target temperature",
-    boostHelp: "Choose a duration, then start Boost.", startBoost: "Start Boost", controls: "Controls", lastLive: "Last live update", day: "Last 24 hours", week: "Last 7 days", today: "today", totalWeek: "7-day total", dailyAverage: "Daily average", daysWithData: "days with data", todayPartial: "Today in progress", averageLine: "Dashed line: average", recorded: "Recorded minutes · gaps are excluded", minimum: "Minimum", maximum: "Maximum", loadingHistory: "Loading history…", noHistory: "History is unavailable.", emptyHistory: "No recorded data for this period.",
+    boostHelp: "Choose a duration, then start Boost.", startBoost: "Start Boost", controls: "Controls", lastLive: "Last live update", day: "Last 24 hours", week: "Last 7 days", today: "today", totalWeek: "7-day total", dailyAverage: "Daily average", daysWithData: "days with data", todayPartial: "Today in progress", averageLine: "Dashed line: average", recorded: "Recorded runtime · gaps are excluded", minimum: "Minimum", maximum: "Maximum", loadingHistory: "Loading history…", noHistory: "History is unavailable.", emptyHistory: "No recorded data for this period.",
   },
   it: {
     climate: "Clima", temperature: "Temperatura", apply: "Applica", mode: "Modalità",
@@ -39,7 +39,7 @@ const TEXT = {
     loading: "Caricamento termostati…", none: "Nessun termostato visibile. Controlla disponibilità, visibilità pannello e permessi sulle entità.",
     loadFailed: "Impossibile caricare i termostati.", retry: "Riprova", menu: "Apri barra laterale",
     current: "Temperatura attuale", target: "Imposta", setpoint: "Temperatura desiderata", views: "Viste termostato", statistics: "Statistiche", info: "Info", decrease: "Riduci temperatura desiderata", increase: "Aumenta temperatura desiderata",
-    boostHelp: "Scegli la durata, poi avvia Boost.", startBoost: "Avvia Boost", controls: "Comandi", lastLive: "Ultimo aggiornamento live", day: "Ultime 24 ore", week: "Ultimi 7 giorni", today: "oggi", totalWeek: "Totale 7 giorni", dailyAverage: "Media giornaliera", daysWithData: "giorni con dati", todayPartial: "Oggi in corso", averageLine: "Linea tratteggiata: media", recorded: "Minuti registrati · dati mancanti esclusi", minimum: "Minima", maximum: "Massima", loadingHistory: "Caricamento storico…", noHistory: "Storico non disponibile.", emptyHistory: "Nessun dato registrato nel periodo.",
+    boostHelp: "Scegli la durata, poi avvia Boost.", startBoost: "Avvia Boost", controls: "Comandi", lastLive: "Ultimo aggiornamento live", day: "Ultime 24 ore", week: "Ultimi 7 giorni", today: "oggi", totalWeek: "Totale 7 giorni", dailyAverage: "Media giornaliera", daysWithData: "giorni con dati", todayPartial: "Oggi in corso", averageLine: "Linea tratteggiata: media", recorded: "Tempo registrato · dati mancanti esclusi", minimum: "Minima", maximum: "Massima", loadingHistory: "Caricamento storico…", noHistory: "Storico non disponibile.", emptyHistory: "Nessun dato registrato nel periodo.",
   },
 };
 
@@ -248,6 +248,13 @@ function heatingSummary(days) {
 function formatRuntime(milliseconds) {
   const minutes = Math.round(milliseconds / 60000);
   return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
+}
+// Compact, unambiguous labels fit the seven narrow chart columns.
+function formatBarRuntime(milliseconds) {
+  const minutes = Math.round(milliseconds / 60000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60), remainder = minutes % 60;
+  return remainder ? `${hours}h${String(remainder).padStart(2, "0")}m` : `${hours}h`;
 }
 
 const FACE_STYLE = `
@@ -730,7 +737,14 @@ class SmartherThermostat extends HTMLElement {
     days.forEach((day, index) => {
       const x = 8 + index * 42, height = day.heating / max * 75;
       svg.append(svgNode("rect", { x, y: 100 - Math.max(2, height), width: 24, height: Math.max(2, height), rx: 4, fill: day.known ? "#9cb798" : "var(--divider-color,#e8ebed)" }));
-      svg.append(svgNode("text", { x: x + 12, y: 92 - height, "text-anchor": "middle", "font-size": 9, fill: "var(--secondary-text-color,#889099)" }, day.known ? String(Math.round(day.heating / 60000)) : "—"));
+      // Keep the text above its bar and clear of the horizontal mean line.
+      // The 9px labels occupy approximately 9px above the baseline; leave
+      // additional clearance for descenders and the dashed stroke.
+      let labelY = 92 - height;
+      if (averageY >= labelY - 11 && averageY <= labelY + 4) {
+        labelY = Math.min(labelY, averageY - 4);
+      }
+      svg.append(svgNode("text", { x: x + 12, y: labelY, "text-anchor": "middle", "font-size": 9, fill: "var(--secondary-text-color,#889099)" }, day.known ? formatBarRuntime(day.heating) : "—"));
       svg.append(svgNode("text", { x: x + 12, y: 122, "text-anchor": "middle", "font-size": 9, fill: "var(--secondary-text-color,#889099)" }, new Intl.DateTimeFormat(this._hass.language, { weekday: "short", timeZone: "UTC" }).format(new Date(day.day + "T12:00:00Z"))));
     }); view.append(svg, element("p", `${t.recorded} · ${t.averageLine}`, "blocked"));
   }

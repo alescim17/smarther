@@ -198,6 +198,33 @@ async function main() {
   const renderedStats=textContent(statsView);
   for (const label of ['5 min · today','7-day total','10 min','Daily average','2/7 days with data','Today in progress']) assert.ok(renderedStats.includes(label),label);
   assert.ok(find(statsView,n=>n.tag==='line'&&n['stroke-dasharray']),'Average reference line');
+  // Daily bars use minutes below one hour and compact hours/minutes above.
+  for (const [minutes,label] of [[0,'0 min'],[59,'59 min'],[60,'1h'],[61,'1h01m'],[95,'1h35m'],[400,'6h40m'],[500,'8h20m'],[1440,'24h']]) {
+    assert.equal(vm.runInContext(`formatBarRuntime(${minutes} * 60000)`,context),label);
+  }
+  const compactStats = new Element('div');
+  const weekStart = Date.parse('2026-12-07T10:00:00Z');
+  const dailyMinutes = [500,400,60,95,0,null,0];
+  const sampleDays = dailyMinutes.flatMap((minutes,index)=>{
+    if (minutes===null) return [];
+    const stamp=weekStart+index*86400000;
+    return [{lu:stamp/1000,s:'heat',a:{
+      hvac_action:minutes===0?'idle':'heating',
+      last_live_message:new Date(stamp).toISOString(),
+      control_max_age_seconds:Math.max(1,minutes)*60,
+    }}];
+  });
+  widget._statistics(compactStats,{end:Date.parse('2026-12-13T21:00:00Z'),data:{[ids.climate]:sampleDays}});
+  const meanLine=find(compactStats,n=>n.tag==='line'&&n['stroke-dasharray']);
+  const meanY=Number(meanLine.y1);
+  ['8h20m','6h40m','1h','1h35m','0 min','—','0 min'].forEach((label,index)=>{
+    const node=find(compactStats,n=>n.tag==='text'&&n.x===String(20+index*42)&&n.y!=='122');
+    assert.equal(node.textContent,label,'Daily bar '+index);
+    const y=Number(node.y);
+    assert.ok(meanY-y>=4-1e-6||y-meanY>11,'Daily label clears mean line');
+  });
+  assert.ok(Number(find(compactStats,n=>n.tag==='text'&&n.textContent==='1h35m').y)<92-95/500*75,'Overlapping label is lifted');
+  assert.ok(textContent(compactStats).includes('0 min · today'),'Today total stays in minutes');
   // Debounced Manual changes, explicit mode switches and live-only feedback.
   widget._activate('climate');
   widget.connectedCallback();

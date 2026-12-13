@@ -97,7 +97,10 @@ and adds the total and daily average for the seven calendar dates (including
 today, which is still in progress). The average divides recorded runtime by
 the number of dates with usable data, not by seven when dates are missing;
 a known zero counts as a day with data. Coverage is shown as days with data
-out of seven, and a dashed line marks the average. Labels say **recorded minutes**: partial
+out of seven, and a dashed line marks the average. Daily bar labels show
+minutes below one hour and compact hours/minutes for longer durations (for
+example, `45 min`, `1h35m`, `6h40m`). They remain clear of the average line.
+The heading for today retains recorded minutes. The legend says **recorded runtime**: partial
 history must not be read as complete physical runtime or energy consumption.
 Before this integration has recorded those attributes, older days may have no
 usable samples. No statistics sensors or recorder data are created or rewritten.
@@ -145,7 +148,9 @@ grafici temperatura/umidità e statistiche dei minuti di riscaldamento registrat
 Le statistiche mantengono il totale di oggi e mostrano totale e media giornaliera
 delle ultime sette date locali, oggi compreso (in corso). La media considera
 solo i giorni con dati utilizzabili, anche quelli con zero riscaldamento; i
-giorni mancanti non valgono zero. In Manuale, +/- invia l'ultimo setpoint
+giorni mancanti non valgono zero. Le etichette delle barre usano i minuti
+sotto un'ora e ore/minuti in formato compatto per durate maggiori, ad esempio
+`1h35m`; il totale di oggi resta in minuti. In Manuale, +/- invia l'ultimo setpoint
 valido dopo due secondi dall'ultima modifica, senza pulsante Applica, conto
 alla rovescia o riga di stato. Per la digitazione, Invio conferma in Manuale
 oppure l'uscita dal campo avvia l'attesa; fuori Manuale occorre **Passa a Manuale**.
