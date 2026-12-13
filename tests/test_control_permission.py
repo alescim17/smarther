@@ -1,12 +1,14 @@
 """Exercise the backend command gate without connecting to an MQTT broker."""
 
 import ast
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock, Mock
+from xml.etree import ElementTree as ET
 
 SOURCE = Path(__file__).resolve().parents[1] / "custom_components/bticino_smarther_mqtt/mqtt_bridge.py"
 tree = ast.parse(SOURCE.read_text())
@@ -91,6 +93,58 @@ class SetpointObservationTests(unittest.TestCase):
         self.assertEqual(hub.state.setpoint_c, 22.0)
         self.assertEqual(hub.last_live_setpoint_message, hub.last_received)
         self.assertIsNotNone(hub.last_live_setpoint_message)
+
+
+class BoostClockTests(unittest.IsolatedAsyncioTestCase):
+    async def test_boost_uses_ha_local_clock_without_timezone_lookup(self):
+        boost_method = next(
+            method for cls in tree.body if isinstance(cls, ast.ClassDef)
+            for method in cls.body if isinstance(method, ast.AsyncFunctionDef)
+            and method.name == "async_boost"
+        )
+        for month, offset in [(1, 1), (7, 2)]:
+            now = datetime(2026, month, 15, 12, 30, tzinfo=timezone(timedelta(hours=offset)))
+            clock = Mock(return_value=now)
+            boost_namespace = {
+                "dt_util": SimpleNamespace(now=clock),
+                "command_boost": protocol.command_boost,
+            }
+            exec(compile(ast.fix_missing_locations(ast.Module(
+                body=[boost_method], type_ignores=[]
+            )), str(SOURCE), "exec"), boost_namespace)
+            for duration in (30, 60, 90):
+                with self.subTest(month=month, offset=offset, duration=duration):
+                    clock.reset_mock()
+                    hub = SimpleNamespace(_publish=AsyncMock())
+                    await boost_namespace["async_boost"](hub, duration)
+                    clock.assert_called_once_with()
+                    expected = protocol.command_boost(duration, now)
+                    hub._publish.assert_awaited_once_with(expected)
+                    payload = hub._publish.await_args.args[0]
+                    params = {}
+                    for node in ET.fromstring(payload).iter("Params"):
+                        params.update(node.attrib)
+                    self.assertEqual(params["mode"], "BOOST")
+                    self.assertEqual(params["init_date_and_time_validity"], now.strftime("%Y-%m-%dT%H:%M:%S"))
+                    self.assertEqual(params["end_date_and_time_validity"], (now + timedelta(minutes=duration)).strftime("%Y-%m-%dT%H:%M:%S"))
+
+    async def test_boost_invalid_duration_does_not_publish(self):
+        boost_method = next(
+            method for cls in tree.body if isinstance(cls, ast.ClassDef)
+            for method in cls.body if isinstance(method, ast.AsyncFunctionDef)
+            and method.name == "async_boost"
+        )
+        boost_namespace = {
+            "dt_util": SimpleNamespace(now=lambda: datetime(2026, 1, 15, 12, 30, tzinfo=timezone.utc)),
+            "command_boost": protocol.command_boost,
+        }
+        exec(compile(ast.fix_missing_locations(ast.Module(
+            body=[boost_method], type_ignores=[]
+        )), str(SOURCE), "exec"), boost_namespace)
+        hub = SimpleNamespace(_publish=AsyncMock())
+        with self.assertRaises(protocol.ProtocolError):
+            await boost_namespace["async_boost"](hub, 15)
+        hub._publish.assert_not_awaited()
 
 
 if __name__ == "__main__":
