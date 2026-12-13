@@ -33,10 +33,10 @@ hidden, the menu entry is removed immediately.
 
 ## Thermostat face and statistics
 
-![Two synthetic Smarther thermostat cards, one with an active Boost](images/panel-two-thermostats.png)
+![Smarther thermostat in Manual mode](images/screenshots/overview-main-desktop.png)
 
-The screenshots in this guide use synthetic devices and data from an isolated
-Home Assistant instance.
+The screenshots in this guide use synthetic devices and readings in an isolated
+browser environment.
 
 The compact face follows the original Smarther card's visual structure: a large
 thermostat dial with current temperature, a setpoint below it, a narrow Boost
@@ -95,7 +95,9 @@ values; an initial carry-in state keeps its recorded timestamp, and explicitly
 unknown/unavailable intervals remain gaps rather than zero values. The same
 24-hour history request/cache is reused. No chart data are generated in production.
 
-![Example temperature history with synthetic data](images/panel-temperature-history.png)
+![Temperature history with a selected synthetic reading](images/screenshots/temperature-history-desktop.png)
+
+![Humidity history with a selected synthetic reading](images/screenshots/humidity-history-desktop.png)
 
 The statistics view requests seven days of climate history and sums intervals
 whose recorded HVAC action is heating. Each interval is capped by the recorded
