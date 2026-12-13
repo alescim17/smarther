@@ -39,6 +39,7 @@ class SmartherMqttHub:
         self.programs: dict[int, str] = {}
         self.last_received: datetime | None = None
         self.last_live: datetime | None = None
+        self.last_live_setpoint_message: datetime | None = None
         self.last_retained: bool | None = None
         self._state_observed = False
         self._unsubscribe: list[Callable[[], None]] = []
@@ -87,6 +88,13 @@ class SmartherMqttHub:
         self.last_retained = bool(getattr(message, "retain", False))
         if not self.last_retained:
             self.last_live = self.last_received
+        # A partial ambient/humidity update must not make an old, merged
+        # setpoint look newly confirmed. A retained setpoint replaces the
+        # merged value but cannot establish a live observation.
+        if parsed.setpoint_c is not None:
+            self.last_live_setpoint_message = (
+                None if self.last_retained else self.last_received
+            )
         self._state_observed = True
         self._notify()
 

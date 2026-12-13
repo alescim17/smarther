@@ -1,6 +1,8 @@
 /** Automatic Smarther sidebar panel. Local assets; no startup service calls. */
 const SOURCE = "bticino_mqtt_legacy_bridge";
 const INFO_COMMAND = "bticino_smarther_mqtt/panel_info";
+const SETPOINT_DELAY_MS = 2000;
+const SETPOINT_CONFIRM_MS = 20000;
 const ENTITY_DOMAINS = {
   climate: "climate", program: "select", humidity: "sensor", heating: "sensor",
   active_program: "sensor", boost_end: "sensor", last_message: "sensor",
@@ -16,6 +18,7 @@ const TEXT = {
     fresh: "Live telemetry", noLive: "Waiting for live telemetry", retained: "Retained snapshot only", notLive: "Telemetry not live", enabled: "Enabled", telemetry: "Telemetry",
     end: "Boost ends", noBoost: "No active Boost", ago: "min ago", pending: "Sending…",
     failed: "Command refused or failed. Check telemetry and integration options.",
+    switchManual: "Switch to Manual", temperatureFailed: "Temperature command failed.", temperatureTimeout: "Command sent; no matching live setpoint received in time.", temperatureConfirmed: "Target temperature confirmed by live telemetry.", dismiss: "Dismiss",
     invalid: "Check the selected value before applying.",
     loading: "Loading thermostats…", none: "No visible thermostats. Check availability, panel visibility and your entity permissions.",
     loadFailed: "Thermostats could not be loaded.", retry: "Retry", menu: "Open sidebar",
@@ -31,6 +34,7 @@ const TEXT = {
     fresh: "Telemetria live", noLive: "In attesa di telemetria live", retained: "Solo dati retained", notLive: "Telemetria non live", enabled: "Abilitati", telemetry: "Telemetria",
     end: "Fine Boost", noBoost: "Nessun Boost attivo", ago: "min fa", pending: "Invio…",
     failed: "Comando rifiutato o non riuscito. Controlla telemetria e opzioni dell’integrazione.",
+    switchManual: "Passa a Manuale", temperatureFailed: "Comando temperatura non riuscito.", temperatureTimeout: "Comando inviato; conferma live del setpoint non ricevuta in tempo.", temperatureConfirmed: "Temperatura desiderata confermata dalla telemetria live.", dismiss: "Chiudi",
     invalid: "Controlla il valore selezionato prima di applicarlo.",
     loading: "Caricamento termostati…", none: "Nessun termostato visibile. Controlla disponibilità, visibilità pannello e permessi sulle entità.",
     loadFailed: "Impossibile caricare i termostati.", retry: "Riprova", menu: "Apri barra laterale",
@@ -135,7 +139,7 @@ const ICONS = {
   program: "M4 5h16v16H4z M8 2v6 M16 2v6 M4 10h16 M8 14h3 M8 17h7",
   statistics: "M4 21V11h4v10 M10 21V4h4v17 M16 21V8h4v13",
   info: "M12 8v.1 M12 11v6 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
-  plus: "M12 5v14 M5 12h14", minus: "M5 12h14", check: "M5 12l4 4L19 6",
+  plus: "M12 5v14 M5 12h14", minus: "M5 12h14", check: "M5 12l4 4L19 6", warning: "M12 3 2 21h20L12 3z M12 9v5 M12 17v.1",
 };
 function svgNode(tag, attributes = {}, text) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -162,6 +166,17 @@ function changedTemperature(value, attr) {
     || target < min || target > max || sameTemperature(target, reported)) return null;
   const steps = (target - min) / step;
   return Math.abs(steps - Math.round(steps)) < 1e-6 ? target : null;
+}
+function isManual(state) {
+  return state?.state === "heat" && state.attributes?.vendor_mode === "MANUAL";
+}
+function hasNewSetpoint(state, request) {
+  const attr = state?.attributes || {};
+  const observed = Date.parse(attr.last_live_setpoint_message || "");
+  const before = Date.parse(request.before || "");
+  return isManual(state) && Number.isFinite(observed)
+    && (!Number.isFinite(before) || observed > before)
+    && sameTemperature(attr.temperature, request.value);
 }
 function historyRows(rows = []) {
   return rows.map((row) => ({
@@ -260,15 +275,21 @@ const FACE_STYLE = `
   button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .round { display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--divider-color,#e4e7eb); border-radius:50%; background:var(--card-background-color,#fff); }
   .round .icon { width:15px; height:15px; }
-  .target-value { text-align:center; }
+  .target-value { text-align:center; position:relative; border-radius:8px; }
+  .target-value[data-pending] { opacity:.76; }
+  .target-value[data-confirmed] { background:rgba(95,164,108,.18); box-shadow:0 0 0 3px rgba(95,164,108,.12); }
+  .temperature-warning { display:inline-grid; place-items:center; vertical-align:middle; width:24px; height:24px; padding:3px; margin:-8px 0 -7px 2px; color:var(--error-color,#c54d4d); }
+  .temperature-warning .icon { width:16px; height:16px; }
+  .temperature-detail { width:100%; margin-top:6px; padding:8px; border:1px solid var(--divider-color,#e4e7eb); border-radius:9px; font-size:11px; text-align:center; color:var(--secondary-text-color,#777); }
+  .temperature-detail button { color:var(--primary-color,#3478c5); padding:7px; }
+  .temperature-a11y { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
   .target-value label { display:block; font-size:9px; letter-spacing:1px; text-transform:uppercase; color:var(--secondary-text-color,#8a9097); margin-bottom:2px; }
   .target-value input { width:65px; padding:0; border:0; text-align:center; background:transparent; font-size:20px; font-weight:500; appearance:textfield; }
   input::-webkit-inner-spin-button,input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
   .target-value span { font-size:12px; }
   .apply { margin-top:9px; min-height:32px; border-radius:16px; padding:5px 18px; font-size:11px; background:var(--accent); color:#fff; }
   .apply:disabled { opacity:.4; }
-  .temperature-apply-slot { height:41px; display:flex; align-items:flex-end; justify-content:center; }
-  .temperature-apply[hidden] { display:none; }
+  .temperature-apply[hidden],.temperature-warning[hidden],.temperature-detail[hidden],.temperature-retry[hidden] { display:none; }
   .modes { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; justify-content:center; }
   .modes button { border-radius:16px; padding:7px 11px; font-size:10px; color:var(--secondary-text-color,#737b83); }
   .modes button[aria-pressed=true] { background:#ee943d18; color:#bc6b20; font-weight:600; }
@@ -320,6 +341,7 @@ class SmartherThermostat extends HTMLElement {
     super(); this.attachShadow({ mode: "open" }); this._view = "climate"; this._boostMinutes = 30; this._history = {}; this._historyLoading = new Set();
   }
   setConfig(config) {
+    this._resetTemperature();
     this._device = config.device;
     this._ids = entityMap(config.device.entities);
     this._signature = undefined;
@@ -328,14 +350,116 @@ class SmartherThermostat extends HTMLElement {
   set hass(hass) { this._hass = hass; this._render(); }
   connectedCallback() {
     this._timer = window.setInterval(() => { this._render(); if (["temperature", "humidity", "statistics"].includes(this._view)) this._loadHistory(); }, 15000);
+    this._visibilityListener = () => { if (document.hidden) this._resetTemperature(); this._render(true); };
+    document.addEventListener("visibilitychange", this._visibilityListener);
     this._render();
   }
-  disconnectedCallback() { window.clearInterval(this._timer); }
+  disconnectedCallback() {
+    window.clearInterval(this._timer);
+    if (this._visibilityListener) document.removeEventListener("visibilitychange", this._visibilityListener);
+    this._visibilityListener = undefined;
+    this._resetTemperature();
+  }
   _button(text, action, className = "") {
     const button = element("button", text, className); button.type = "button";
     button.addEventListener("click", action); return button;
   }
-  _activate(view) { this._view = view; this._error = undefined; this._render(true); if (["temperature", "humidity", "statistics"].includes(view)) this._loadHistory(); }
+  _activate(view) { this._resetTemperature(); this._view = view; this._error = undefined; this._render(true); if (["temperature", "humidity", "statistics"].includes(view)) this._loadHistory(); }
+  _cancelTemperatureTimer() {
+    if (this._temperatureTimer !== undefined) window.clearTimeout(this._temperatureTimer);
+    this._temperatureTimer = undefined;
+  }
+  _cancelConfirmationTimer() {
+    if (this._confirmationTimer !== undefined) window.clearTimeout(this._confirmationTimer);
+    this._confirmationTimer = undefined;
+  }
+  _clearTemperatureHighlight() {
+    if (this._highlightTimer !== undefined) window.clearTimeout(this._highlightTimer);
+    this._highlightTimer = undefined;
+    this._highlightAnimation?.cancel();
+    this._highlightAnimation = undefined;
+    this._highlightPending = false;
+    this.shadowRoot?.querySelector(".target-value")?.removeAttribute("data-confirmed");
+  }
+  _resetTemperature() {
+    this._cancelTemperatureTimer();
+    this._cancelConfirmationTimer();
+    this._clearTemperatureHighlight();
+    this._draft = undefined;
+    this._draftMode = undefined;
+    this._temperatureRequest = undefined;
+    this._temperatureWarning = undefined;
+    this._temperatureDetail = false;
+  }
+  _editTemperature(value, schedule = false) {
+    if (this._busy || this._temperatureRequest || this._view !== "climate"
+      || gate(this._hass, this._ids.climate) !== "ready" || document.hidden) return;
+    this._cancelTemperatureTimer();
+    this._clearTemperatureHighlight();
+    this._temperatureWarning = undefined;
+    this._temperatureDetail = false;
+    this._draft = value;
+    this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
+    if (schedule) this._scheduleTemperature();
+  }
+  _scheduleTemperature() {
+    this._cancelTemperatureTimer();
+    const state = smartherState(this._hass, this._ids.climate), attr = state?.attributes || {};
+    if (this._busy || this._temperatureRequest || this._view !== "climate" || !this.isConnected || document.hidden
+      || gate(this._hass, this._ids.climate) !== "ready" || !isManual(state)
+      || this._draftMode !== attr.vendor_mode || changedTemperature(this._draft, attr) === null) return;
+    this._temperatureTimer = window.setTimeout(() => {
+      this._temperatureTimer = undefined;
+      return this._submitTemperature(true);
+    }, SETPOINT_DELAY_MS);
+  }
+  _submitTemperature(automatic = false) {
+    this._cancelTemperatureTimer();
+    const state = smartherState(this._hass, this._ids.climate), attr = state?.attributes || {};
+    const next = changedTemperature(this._draft, attr);
+    if (!this.isConnected || document.hidden || this._view !== "climate" || this._busy || this._temperatureRequest
+      || gate(this._hass, this._ids.climate) !== "ready" || next === null
+      || this._draftMode !== attr.vendor_mode || (automatic && !isManual(state))) return;
+    return this._command("climate", "set_temperature", this._ids.climate, { temperature: next });
+  }
+  _reconcileTemperature(state, status) {
+    if (status !== "ready" || this._view !== "climate" || document.hidden) {
+      this._resetTemperature();
+      return;
+    }
+    const attr = state?.attributes || {}, request = this._temperatureRequest;
+    if (request) {
+      // A different reported mode cancels an automatic adjustment; an
+      // explicit switch can legitimately transition from its old mode to Manual.
+      if (attr.vendor_mode !== request.mode && !isManual(state)) { this._resetTemperature(); return; }
+      if (request.sent && hasNewSetpoint(state, request)) {
+        this._resetTemperature();
+        this._highlightPending = true;
+      }
+      return;
+    }
+    if (this._draft !== undefined && this._draftMode !== attr.vendor_mode) { this._resetTemperature(); return; }
+    if (sameTemperature(this._draft, attr.temperature)) {
+      this._cancelTemperatureTimer();
+      this._draft = undefined;
+      this._draftMode = undefined;
+    }
+  }
+  _showTemperatureHighlight(center, announcement) {
+    if (!this._highlightPending) return;
+    this._highlightPending = false;
+    announcement.textContent = words(this._hass).temperatureConfirmed;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || typeof center.animate !== "function") {
+      // No animation with reduced motion, only a brief stationary highlight.
+      center.setAttribute("data-confirmed", "");
+      this._highlightTimer = window.setTimeout(() => { center.removeAttribute("data-confirmed"); this._highlightTimer = undefined; }, 1000);
+    } else {
+      this._highlightAnimation = center.animate([
+        { backgroundColor: "rgba(95,164,108,.20)", boxShadow: "0 0 0 3px rgba(95,164,108,.14)" },
+        { backgroundColor: "transparent", boxShadow: "0 0 0 3px transparent" },
+      ], { duration: 1000, easing: "ease-out" });
+    }
+  }
   _updateBoostTrack(track, countdown) {
     if (!track) return;
     const t = words(this._hass), label = this._hass.language?.startsWith("it") ? "Boost · minuti residui · scala 0–90 min" : "Boost · remaining minutes · scale 0–90 min";
@@ -357,12 +481,13 @@ class SmartherThermostat extends HTMLElement {
     const countdown = boostCountdown(this._hass, this._ids);
     // Update the countdown even while a focused field preserves its draft.
     this._updateBoostTrack(this.shadowRoot.querySelector(".boost-track"), countdown);
-    if (status !== "ready" || sameTemperature(this._draft, state?.attributes.temperature)) this._draft = undefined;
+    this._reconcileTemperature(state, status);
     const signature = JSON.stringify([this._hass.language, this._view, this._draft, this._boostMinutes, this._busy, this._error,
+      this._temperatureRequest, this._temperatureWarning, this._temperatureDetail,
       this._historyVersion, status, Math.floor(Date.now() / 15000), ...Object.values(this._ids).map(id => this._hass.states[id])]);
     if (!force && (signature === this._signature || (status === "ready" && !this._busy
       && ["INPUT", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)))) {
-      if (this._view === "climate") this._syncTemperatureApply();
+      if (this._view === "climate") this._syncTemperatureUI();
       return;
     }
     this._signature = signature;
@@ -402,19 +527,49 @@ class SmartherThermostat extends HTMLElement {
     notice.append(element("span", undefined, `dot${live.key === "fresh" ? " fresh" : ""}`), document.createTextNode(
       `${status === "readOnly" ? t.readOnly : live.key === "retained" ? t.notLive : t[live.key]}${live.minutes !== undefined ? ` · ${live.minutes} ${t.ago}` : ""}`));
     footer.append(humidity, notice); shell.append(head, body, footer);
-    this.shadowRoot.replaceChildren(element("style", FACE_STYLE), shell);
-    if (this._view === "climate") this._syncTemperatureApply();
+    this._rendering = true;
+    try { this.shadowRoot.replaceChildren(element("style", FACE_STYLE), shell); }
+    finally { this._rendering = false; }
+    if (this._view === "climate") this._syncTemperatureUI();
   }
-  _syncTemperatureApply() {
-    const input = this.shadowRoot.querySelector("input"), apply = this.shadowRoot.querySelector(".temperature-apply");
+  _syncTemperatureUI() {
+    const root = this.shadowRoot, input = root.querySelector("input"), apply = root.querySelector(".temperature-apply");
     if (!input || !apply) return;
-    const attr = smartherState(this._hass, this._ids.climate)?.attributes || {};
+    const state = smartherState(this._hass, this._ids.climate), attr = state?.attributes || {};
     const ready = gate(this._hass, this._ids.climate) === "ready";
-    if (sameTemperature(this._draft, attr.temperature)) this._draft = undefined;
+    const locked = !ready || this._busy || Boolean(this._temperatureRequest);
+    const center = root.querySelector(".target-value"), warning = root.querySelector(".temperature-warning");
+    const detail = root.querySelector(".temperature-detail"), retry = root.querySelector(".temperature-retry");
+    const announcement = root.querySelector(".temperature-a11y"), t = words(this._hass);
+    if (!this._temperatureRequest && sameTemperature(this._draft, attr.temperature)) {
+      this._cancelTemperatureTimer();
+      this._draft = undefined;
+      this._draftMode = undefined;
+    }
     if (this._draft === undefined && number(input.value) !== number(attr.temperature)) input.value = number(attr.temperature) ?? "";
-    const pending = ready && changedTemperature(this._draft, attr) !== null;
-    apply.hidden = !this._temperatureSending && !pending;
-    apply.disabled = !pending || this._busy;
+    input.min = attr.min_temp; input.max = attr.max_temp; input.step = attr.target_temp_step || 0.1;
+    input.disabled = locked;
+    const value = number(input.value);
+    root.querySelector(".temperature-minus").disabled = root.querySelector(".temperature-plus").disabled = locked || value === null;
+    const changed = ready && changedTemperature(this._draft, attr) !== null && this._draftMode === attr.vendor_mode;
+    apply.hidden = locked || !changed || isManual(state) || Boolean(this._temperatureWarning);
+    apply.disabled = apply.hidden;
+    if (this._temperatureRequest) center.setAttribute("data-pending", "");
+    else center.removeAttribute("data-pending");
+    warning.hidden = !this._temperatureWarning;
+    warning.disabled = !ready || this._busy;
+    warning.setAttribute("aria-expanded", String(Boolean(this._temperatureWarning && this._temperatureDetail)));
+    const message = this._temperatureWarning ? t[this._temperatureWarning] : "";
+    warning.setAttribute("aria-label", message || t.failed);
+    warning.setAttribute("title", message);
+    root.querySelector(".temperature-warning-text").textContent = message;
+    detail.hidden = !this._temperatureWarning || !this._temperatureDetail;
+    retry.hidden = !changed;
+    retry.disabled = locked || !changed;
+    retry.textContent = isManual(state) ? t.retry : t.switchManual;
+    if (message && announcement.textContent !== message) announcement.textContent = message;
+    else if (!message && !this._highlightPending && announcement.textContent !== t.temperatureConfirmed) announcement.textContent = "";
+    this._showTemperatureHighlight(center, announcement);
   }
   _sensor(key) { return sameDevice(this._hass, this._ids.climate, this._ids[key]) ? displayState(this._hass, this._ids[key], words(this._hass).unknown) : words(this._hass).unknown; }
   _format(value, digits = 1) { return number(value) === null ? "—" : new Intl.NumberFormat(this._hass.language, { maximumFractionDigits: digits }).format(Number(value)); }
@@ -441,35 +596,44 @@ class SmartherThermostat extends HTMLElement {
     const adjust = (amount) => {
       const value = number(this._draft ?? this._hass.states[this._ids.climate]?.attributes.temperature);
       const attributes = this._hass.states[this._ids.climate]?.attributes || {};
-      if (value === null || gate(this._hass, this._ids.climate) !== "ready") return;
+      if (value === null || this._busy || this._temperatureRequest || gate(this._hass, this._ids.climate) !== "ready") return;
       const step = number(attributes.target_temp_step) || 0.1, min = number(attributes.min_temp), max = number(attributes.max_temp);
       if (min === null || max === null || step <= 0) return;
       // Move to the next valid step even after an off-step manual edit.
       const steps = (value - min) / step;
       const next = amount > 0 ? Math.floor(steps + 1e-6) + 1 : Math.ceil(steps - 1e-6) - 1;
-      this._draft = Math.round(Math.max(min, Math.min(max, min + next * step)) * 1000) / 1000;
+      this._editTemperature(Math.round(Math.max(min, Math.min(max, min + next * step)) * 1000) / 1000, true);
       this._render(true);
     };
-    const minus = this._button(undefined, () => adjust(-1), "round"), plus = this._button(undefined, () => adjust(1), "round");
+    const minus = this._button(undefined, () => adjust(-1), "round temperature-minus"), plus = this._button(undefined, () => adjust(1), "round temperature-plus");
     minus.append(icon("minus")); plus.append(icon("plus")); minus.setAttribute("aria-label", t.decrease); plus.setAttribute("aria-label", t.increase);
     minus.disabled = plus.disabled = status !== "ready" || this._busy || target === null;
     const center = element("div", undefined, "target-value"), input = element("input");
     input.type = "number"; input.min = attr.min_temp; input.max = attr.max_temp; input.step = attr.target_temp_step || 0.1; input.value = target ?? "";
     input.disabled = status !== "ready" || this._busy; input.setAttribute("aria-label", t.setpoint);
-    // Update only the button while typing: rebuilding the shadow DOM here
-    // would lose the focused field and its caret.
-    input.addEventListener("input", () => { this._draft = input.value; this._syncTemperatureApply(); });
-    const submit = () => {
-      const current = smartherState(this._hass, this._ids.climate)?.attributes || {};
-      const next = changedTemperature(this._draft, current);
-      if (next === null || this._busy || gate(this._hass, this._ids.climate) !== "ready") return;
-      return this._command("climate", "set_temperature", this._ids.climate, { temperature: next });
-    };
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); return submit(); } });
-    center.append(element("label", t.target), input, element("span", unit)); targetRow.append(minus, center, plus); view.append(targetRow);
-    const slot = element("div", undefined, "temperature-apply-slot");
-    const apply = this._button(this._temperatureSending ? t.pending : t.apply, submit, "apply temperature-apply");
-    apply.hidden = true; apply.disabled = true; slot.append(apply); view.append(slot);
+    // Typing alone never starts a timer: a partially entered number may
+    // already be valid. Enter commits in Manual; blur starts the quiet delay.
+    input.addEventListener("input", () => { this._editTemperature(input.value); this._syncTemperatureUI(); });
+    input.addEventListener("blur", () => {
+      if (!this._rendering && this.shadowRoot.querySelector("input") === input && !this._temperatureWarning) this._scheduleTemperature();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); return this._submitTemperature(true); }
+    });
+    const label = element("label", t.target);
+    const warning = this._button(undefined, () => { this._temperatureDetail = !this._temperatureDetail; this._syncTemperatureUI(); }, "temperature-warning");
+    warning.append(icon("warning")); warning.hidden = true;
+    label.append(warning);
+    const announcement = element("span", undefined, "temperature-a11y");
+    announcement.setAttribute("role", "status"); announcement.setAttribute("aria-live", "polite");
+    center.append(label, input, element("span", unit), announcement); targetRow.append(minus, center, plus); view.append(targetRow);
+    const apply = this._button(t.switchManual, () => this._submitTemperature(), "apply temperature-apply");
+    apply.hidden = true; apply.disabled = true; view.append(apply);
+    const detail = element("div", undefined, "temperature-detail");
+    detail.hidden = true;
+    const retry = this._button(t.retry, () => this._submitTemperature(), "temperature-retry");
+    const dismiss = this._button(t.dismiss, () => { this._resetTemperature(); this._render(true); });
+    detail.append(element("div", "", "temperature-warning-text"), retry, dismiss); view.append(detail);
     const modes = element("div", undefined, "modes");
     for (const mode of ["off", "heat", "auto"]) {
       const button = this._button(t[mode], () => this._command("climate", "set_hvac_mode", this._ids.climate, { hvac_mode: mode }));
@@ -572,6 +736,9 @@ class SmartherThermostat extends HTMLElement {
   }
   async _command(domain, service, entityId, data = {}) {
     const climate = this._hass.states[this._ids.climate], attr = climate?.attributes || {}, target = this._hass.states[entityId];
+    const temperatureCommand = domain === "climate" && service === "set_temperature";
+    if (this._busy || (temperatureCommand && this._temperatureRequest)) return;
+    if (temperatureCommand) this._cancelTemperatureTimer(); else this._resetTemperature();
     let valid = false;
     if (domain === "climate" && entityId === this._ids.climate) {
       if (service === "set_temperature") valid = Number.isFinite(data.temperature) && changedTemperature(data.temperature, attr) !== null;
@@ -583,13 +750,41 @@ class SmartherThermostat extends HTMLElement {
     }
     if (this._busy || gate(this._hass, this._ids.climate) !== "ready" || !entityId?.startsWith(`${domain}.`)
       || !valid || !controlAvailable(target) || !sameDevice(this._hass, this._ids.climate, entityId)) {
-      this._error = "failed"; this._render(true); return;
+      if (temperatureCommand) this._temperatureWarning = "temperatureFailed"; else this._error = "failed";
+      this._render(true); return;
     }
-    this._busy = true; this._temperatureSending = domain === "climate" && service === "set_temperature";
+    let request;
+    if (temperatureCommand) {
+      this._clearTemperatureHighlight();
+      this._draft = data.temperature;
+      this._draftMode = attr.vendor_mode;
+      this._temperatureWarning = undefined;
+      this._temperatureDetail = false;
+      request = { value: data.temperature, before: attr.last_live_setpoint_message, mode: attr.vendor_mode, sent: false };
+      this._temperatureRequest = request;
+    }
+    this._busy = true;
     this._error = undefined; this._render(true);
-    try { await this._hass.callService(domain, service, { ...data, entity_id: entityId }); this._draft = undefined; }
-    catch { this._error = "failed"; }
-    finally { this._busy = false; this._temperatureSending = false; this._render(true); }
+    try {
+      await this._hass.callService(domain, service, { ...data, entity_id: entityId });
+      if (request && this._temperatureRequest === request) {
+        request.sent = true;
+        this._confirmationTimer = window.setTimeout(() => {
+          if (this._temperatureRequest !== request) return;
+          this._confirmationTimer = undefined;
+          this._temperatureRequest = undefined;
+          this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
+          this._temperatureWarning = "temperatureTimeout";
+          this._render(true);
+        }, SETPOINT_CONFIRM_MS);
+      }
+    } catch {
+      if (request && this._temperatureRequest === request) {
+        this._temperatureRequest = undefined;
+        this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
+        this._temperatureWarning = "temperatureFailed";
+      } else if (!temperatureCommand) this._error = "failed";
+    } finally { this._busy = false; this._render(true); }
   }
 }
 

@@ -7,7 +7,8 @@ const vm = require('node:vm');
 class Element {
   constructor(tag) { this.tag = tag; this.tagName=String(tag).toUpperCase(); this.children = []; this.listeners = {}; this.isConnected = true; this.dataset={}; this.classList={add(){}}; }
   append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = nodes; }
+  replaceChildren(...nodes) { this.children = nodes; this.activeElement = null; }
+  animate(frames, options) { this.animations = (this.animations || 0) + 1; this.animationOptions = options; return {cancel(){}}; }
   setAttribute(key, value) { this[key] = value; }
   removeAttribute(key) { delete this[key]; }
   addEventListener(name, handler) { this.listeners[name] = handler; }
@@ -18,13 +19,24 @@ class Element {
 }
 function runtime(helpers) {
   const registry = new Map();
-  const timers = new Map();
+  const timers = new Map(), timeouts = new Map(), documentListeners = {};
+  let clock = 0, serial = 0;
+  const advance = async milliseconds => {
+    const end = clock + milliseconds;
+    while (true) {
+      const due = [...timeouts.entries()].filter(([,t]) => t.at <= end).sort((a,b) => a[1].at-b[1].at)[0];
+      if (!due) break;
+      clock = due[1].at; timeouts.delete(due[0]); await due[1].fn();
+    }
+    clock = end;
+  };
   const context = {
     HTMLElement: Element,
-    document: { createElement: (tag) => registry.has(tag) ? new (registry.get(tag))() : new Element(tag), createElementNS: (_,tag)=>new Element(tag), createTextNode: text=>({textContent:text}) },
+    document: { createElement: (tag) => registry.has(tag) ? new (registry.get(tag))() : new Element(tag), createElementNS: (_,tag)=>new Element(tag), createTextNode: text=>({textContent:text}), hidden:false, addEventListener:(name,fn)=>{documentListeners[name]=fn;}, removeEventListener:(name,fn)=>{if(documentListeners[name]===fn)delete documentListeners[name];} },
     customElements: { get: (name) => registry.get(name), define: (name, value) => registry.set(name, value) },
     navigator: { language: 'en' },
     window: { setInterval: (fn, delay) => { timers.set(fn, delay); return fn; }, clearInterval: (id) => timers.delete(id),
+      setTimeout:(fn,delay)=>{const id=++serial; timeouts.set(id,{fn,at:clock+delay});return id;}, clearTimeout:id=>timeouts.delete(id), matchMedia:()=>({matches:false}),
       ...(helpers ? { loadCardHelpers: async () => helpers } : {}) },
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
     CustomEvent: class { constructor(type, options) { this.type = type; Object.assign(this, options); } },
@@ -32,7 +44,7 @@ function runtime(helpers) {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname,
     '../custom_components/bticino_smarther_mqtt/frontend/smarther-panel.js'), 'utf8'), context);
-  return { registry, timers, context };
+  return { registry, timers, timeouts, advance, documentListeners, context };
 }
 async function main() {
   const ids = { climate: 'climate.renamed', program: 'select.renamed', humidity: 'sensor.humidity', boost_end: 'sensor.boost_end', boost_30: 'button.boost', boost_60: 'button.boost_60', cancel_boost: 'button.cancel', active_program: 'sensor.active' };
@@ -66,7 +78,7 @@ async function main() {
     },
     callService: async (...args) => calls.push(args),
   };
-  const {registry,timers,context}=runtime();
+  const {registry,timers,timeouts,advance,documentListeners,context}=runtime();
   assert.equal(vm.runInContext('JSON.stringify(Object.keys(TEXT.en).sort())',context),vm.runInContext('JSON.stringify(Object.keys(TEXT.it).sort())',context));
   const panel = new (registry.get('smarther-panel'))();
   panel._hass = hass;
@@ -186,54 +198,110 @@ async function main() {
   const renderedStats=textContent(statsView);
   for (const label of ['5 min · today','7-day total','10 min','Daily average','2/7 days with data','Today in progress']) assert.ok(renderedStats.includes(label),label);
   assert.ok(find(statsView,n=>n.tag==='line'&&n['stroke-dasharray']),'Average reference line');
-  // No automatic or no-op command, even when Enter is pressed.
+  // Debounced Manual changes, explicit mode switches and live-only feedback.
   widget._activate('climate');
+  widget.connectedCallback();
   const getInput=()=>widget.shadowRoot.querySelector('input');
   const getApply=()=>widget.shadowRoot.querySelector('.temperature-apply');
+  const getWarning=()=>widget.shadowRoot.querySelector('.temperature-warning');
+  const getCenter=()=>widget.shadowRoot.querySelector('.target-value');
+  const getDetail=()=>widget.shadowRoot.querySelector('.temperature-detail');
   const pressEnter=()=>getInput().listeners.keydown({key:'Enter',preventDefault(){}});
+  const blur=()=>getInput().listeners.blur();
   const type=value=>{const input=getInput(); input.value=value; widget.shadowRoot.activeElement=input; input.listeners.input(); assert.equal(getInput(),input,'Typing keeps the field');};
-  const callsBefore=calls.length;
-  assert.equal(getApply().hidden,true); await pressEnter(); assert.equal(calls.length,callsBefore);
-  type('22'); assert.equal(getApply().hidden,false);
-  type('21.0'); assert.equal(getApply().hidden,true);
-  for (const bad of ['', '30.1', '21.05']) {type(bad); assert.equal(getApply().hidden,true); await pressEnter();}
-  assert.equal(calls.length,callsBefore);
-  type('22'); states[ids.climate].attributes.temperature=22; widget._render();
-  assert.equal(getApply().hidden,true,'An external update matching the edit reconciles the draft');
-  states[ids.climate].attributes.temperature=21; widget._render();
-  assert.equal(Number(getInput().value),21,'A clean focused field follows the reported target');
-  type('23'); states[ids.climate].attributes.temperature=20; widget._render();
-  assert.equal(Number(getInput().value),23,'An external update does not overwrite an intentional edit');
-  assert.equal(getApply().hidden,false);
-  widget.shadowRoot.activeElement=null;
-  type('20'); assert.equal(getApply().hidden,true);
-  widget.shadowRoot.activeElement=null;
   const plus=()=>find(widget.shadowRoot,n=>n['aria-label']==='Increase target temperature');
   const minus=()=>find(widget.shadowRoot,n=>n['aria-label']==='Decrease target temperature');
-  plus().listeners.click(); assert.equal(getApply().hidden,false);
-  minus().listeners.click(); assert.equal(getApply().hidden,true,'Reverting +/- hides Apply');
-  type('20.05'); plus().listeners.click();
-  assert.equal(Number(getInput().value),20.1,'Plus recovers to the next valid step'); assert.equal(getApply().hidden,false);
-  type('20.05'); minus().listeners.click();
-  assert.equal(Number(getInput().value),20,'Minus recovers to the previous valid step'); assert.equal(getApply().hidden,true);
-  type('23'); const originalService=hass.callService;
+  const attr=states[ids.climate].attributes;
+  attr.vendor_mode='MANUAL'; attr.temperature=21; attr.last_live_setpoint_message='2026-10-25T01:00:00Z';
+  widget._render(true);
+  let count=calls.length;
+  assert.equal(getApply().hidden,true); assert.equal(getWarning().hidden,true);
+  assert.equal(widget.shadowRoot.querySelector('.temperature-apply-slot'),undefined,'No reserved row');
+  await pressEnter(); await advance(2000); assert.equal(calls.length,count);
+  plus().listeners.click(); await advance(1000); plus().listeners.click(); await advance(1999);
+  assert.equal(calls.length,count,'Each touch restarts the delay');
+  assert.equal(Number(getInput().value),21.2); assert.equal(getApply().hidden,true);
+  await advance(1); assert.equal(calls.length,++count); assert.equal(calls.at(-1)[2].temperature,21.2);
+  assert.equal(Number(getInput().value),21.2,'Keep requested value while waiting');
+  assert.equal(attr.temperature,21,'No optimistic reported state');
+  assert.equal(getCenter().animations,undefined,'Service success is not confirmation');
+  assert.equal(getInput().disabled,true);
+  await pressEnter(); assert.equal(calls.length,count,'No duplicate pending submit');
+  attr.last_live_message='2026-10-25T01:01:00Z'; attr.temperature=21.2; widget._render();
+  assert.equal(getCenter().animations,undefined,'A changed merged value without a new live setpoint marker is not confirmation');
+  attr.last_live_setpoint_message=null; widget._render();
+  assert.equal(getCenter().animations,undefined,'Retained setpoint does not confirm');
+  attr.last_live_setpoint_message='2026-10-25T01:02:00Z'; widget._render();
+  assert.equal(getCenter().animations,1); assert.equal(getCenter().animationOptions.duration,1000);
+  assert.equal(getInput().disabled,false); assert.equal(getApply().hidden,true);
+  widget._render(true); assert.equal(getCenter().animations,undefined,'Do not repeat the highlight on re-render');
+  await advance(20000); assert.equal(getWarning().hidden,true,'Confirmed request cancels timeout');
+
+  plus().listeners.click(); minus().listeners.click(); await advance(2000);
+  assert.equal(calls.length,count,'Revert cancels the unsent command');
+  type('22'); await advance(3000); assert.equal(calls.length,count,'Typing is never auto-submitted mid-number');
+  for(const bad of ['', '30.1', '21.05']) {type(bad); blur(); await advance(2000); await pressEnter();}
+  assert.equal(calls.length,count,'Invalid edits never send');
+  type('21.25'); plus().listeners.click(); assert.equal(Number(getInput().value),21.3);
+  minus().listeners.click(); assert.equal(Number(getInput().value),21.2);
+  await advance(2000); assert.equal(calls.length,count,'Off-step recovery followed by revert');
+  type('22'); blur(); await advance(1999); assert.equal(calls.length,count);
+  await advance(1); assert.equal(calls.length,++count,'Blur commits after delay');
+  await advance(20000); assert.equal(getWarning().hidden,false);
+  assert.equal(getDetail().hidden,true,'No visible textual row on timeout');
+  assert.equal(getCenter().animations,undefined);
+  await advance(40000); assert.equal(calls.length,count,'No automatic retry');
+  getWarning().listeners.click(); assert.equal(getDetail().hidden,false);
+  assert.ok(textContent(getDetail()).includes('no matching live setpoint'));
+  const originalService=hass.callService;
   hass.callService=async()=>{throw Error('synthetic refusal');};
-  await getApply().listeners.click();
-  assert.equal(getApply().hidden,false); assert.equal(Number(getInput().value),23);
-  assert.ok(textContent(widget.shadowRoot).includes('Command refused or failed'));
-  let resolveSend;
-  hass.callService=(...args)=>{calls.push(args);return new Promise(resolve=>{resolveSend=resolve;});};
-  const sending=pressEnter();
-  assert.equal(getApply().hidden,false); assert.equal(getApply().disabled,true); assert.equal(getApply().textContent,'Sending…');
-  await pressEnter(); assert.equal(calls.length,callsBefore+1,'No duplicate submit while pending');
-  resolveSend();await sending;
-  assert.equal(getApply().hidden,true); assert.equal(Number(getInput().value),20,'No optimistic target after service completion');
+  await widget.shadowRoot.querySelector('.temperature-retry').listeners.click();
+  assert.equal(getWarning().hidden,false); assert.equal(Number(getInput().value),22);
+  assert.equal(getWarning()['aria-label'],'Temperature command failed.');
   hass.callService=originalService;
-  type('24'); states[ids.climate].attributes.controls_enabled=false; widget._render();
-  assert.equal(getApply().hidden,true); assert.equal(getInput().disabled,true);
-  await pressEnter(); assert.equal(calls.length,callsBefore+1);
-  states[ids.climate].attributes.controls_enabled=true;
-  console.log('PASS thermostat dial, conditional Apply, read-only views, seven-day summary, history caching/gaps, local midnight, DST, freshness cap and command gates');
+  type('22.1'); await pressEnter(); assert.equal(calls.length,++count,'Enter commits in Manual');
+  attr.temperature=22.1; attr.last_live_setpoint_message='2026-10-25T01:03:00Z';
+  context.window.matchMedia=()=>({matches:true}); widget._render();
+  assert.equal(getCenter()['data-confirmed'],'','Reduced motion uses a stationary highlight');
+  assert.equal(getCenter().animations,undefined); await advance(1000); assert.equal(getCenter()['data-confirmed'],undefined);
+  context.window.matchMedia=()=>({matches:false});
+
+  // New live values before the service resolves still confirm only on success.
+  type('23'); let resolveSend;
+  hass.callService=(...args)=>{calls.push(args);return new Promise(resolve=>{resolveSend=resolve;});};
+  const sending=pressEnter(); assert.equal(calls.length,++count);
+  attr.temperature=23; attr.last_live_setpoint_message='2026-10-25T01:04:00Z'; widget._render();
+  assert.equal(getCenter().animations,undefined);
+  resolveSend();await sending;assert.equal(getCenter().animations,1);
+  hass.callService=originalService;
+
+  plus().listeners.click(); attr.vendor_mode='AUTOMATIC'; states[ids.climate].state='auto'; widget._render();
+  await advance(2000); assert.equal(calls.length,count,'External mode change cancels delayed Manual send');
+  for(const [mode,hvac] of [['AUTOMATIC','auto'],['PROTECTION','off'],['BOOST','heat']]) {
+    attr.vendor_mode=mode; states[ids.climate].state=hvac; widget._activate('climate');
+    type('24'); blur(); await advance(3000); await pressEnter();
+    assert.equal(calls.length,count,'No implicit Manual switch from '+mode);
+    assert.equal(getApply().hidden,false); assert.equal(getApply().textContent,'Switch to Manual');
+    await getApply().listeners.click(); assert.equal(calls.length,++count);
+    attr.vendor_mode='MANUAL'; states[ids.climate].state='heat'; attr.temperature=24;
+    attr.last_live_setpoint_message=new Date(Date.parse(attr.last_live_setpoint_message)+60000).toISOString();
+    widget._render(); assert.equal(getCenter().animations,1);
+    attr.temperature=23;
+  }
+  widget._render(true); plus().listeners.click(); widget._activate('info'); await advance(3000);
+  assert.equal(calls.length,count,'Navigation cancels delayed send');
+  widget._activate('climate'); plus().listeners.click(); context.document.hidden=true;
+  documentListeners.visibilitychange(); context.document.hidden=false; documentListeners.visibilitychange();
+  await advance(3000); assert.equal(calls.length,count,'Backgrounding cancels delayed send');
+  plus().listeners.click(); attr.controls_enabled=false; widget._render(); await advance(3000);
+  assert.equal(calls.length,count,'Permission loss cancels delayed send'); assert.equal(getInput().disabled,true);
+  attr.controls_enabled=true; widget._render();
+  plus().listeners.click(); await widget._command('climate','set_hvac_mode',ids.climate,{hvac_mode:'off'});
+  assert.equal(calls.length,++count); await advance(3000); assert.equal(calls.length,count,'Mode action cancels scheduled temperature');
+  plus().listeners.click(); widget.disconnectedCallback(); await advance(3000);
+  assert.equal(calls.length,count,'Disconnect cancels delayed send');
+  assert.equal(timeouts.size,0,'No orphan setpoint timers');
+  console.log('PASS thermostat dial, quiet debounced setpoint, explicit mode switches, live-only confirmation, errors, lifecycle cancellation, history/statistics and command gates');
 }
 function find(node,predicate) { if(predicate(node)) return node; for(const child of node?.children||[]) { const found=find(child,predicate); if(found) return found; } }
 function textContent(node) { return String(node?.textContent||'')+(node?.children||[]).map(textContent).join(' '); }

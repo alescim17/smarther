@@ -55,16 +55,32 @@ native card's internal CSS. It looks and works the same on direct/cold entry and
 after visiting a dashboard; no dashboard-runtime prerequisite or third-party
 frontend package is required.
 
-Use +/- or type a target. **Apply** appears only for a valid target that differs
-from the latest reported setpoint, and disappears when the change is reverted.
-Enter submits the same explicit change; unchanged or invalid values send no
-command. While sending, the button is disabled. A failed request retains the
-draft for retry. A successful service request is not a device acknowledgement.
-Selecting a program
-also requires **Apply**. In the Boost view, choosing 30/60/90 minutes is local;
+In Manual mode, +/- adjusts the displayed target immediately and sends the
+last valid changed value once, two seconds after the last touch. Typing alone
+does not send: Enter commits in Manual, or leaving the field starts the same
+two-second delay. Reverting the edit, changing mode, hiding or leaving the
+panel before the delay ends cancels the scheduled send. Outside Manual (Auto,
+Off, Boost), explicitly choose **Switch to Manual** to apply a changed target,
+because the legacy set-temperature command also changes mode.
+
+There is no normal Apply row, countdown or visible status text for Manual
+adjustments. During the service call and up to 20 seconds of confirmation
+waiting, the requested target stays visible with subdued styling and target
+editing is disabled. Other mode actions remain available once the service
+call returns. A single subtle one-second highlight appears only after a new
+matching live setpoint is observed in Manual; reduced motion uses a stationary
+highlight. The integration records when an explicit non-retained setpoint
+field was received, independently from partial ambient/humidity messages.
+A service return alone is not device confirmation, and a matching observation
+is not a correlated protocol acknowledgement. Failure or confirmation timeout
+shows a small warning icon; tap for details and an explicit retry if the
+target still differs, or dismiss to return to the reported value. No automatic
+retry. The requested value is local UI state, not an optimistic HA state update.
+
+Selecting a program still requires **Apply**. In the Boost view, choosing 30/60/90 minutes is local;
 **Start Boost** sends the explicit request. Mode and cancel actions require a
 click. Commands recheck read-only, availability, device mapping
-and valid values at the gesture boundary. State is never updated optimistically.
+and valid values at the gesture/dispatch boundary. State is never updated optimistically.
 
 Temperature and humidity use Home Assistant's authenticated history API for the
 last 24 hours. Minima/maxima describe recorded samples. Unknown/unavailable data
@@ -129,9 +145,15 @@ grafici temperatura/umidità e statistiche dei minuti di riscaldamento registrat
 Le statistiche mantengono il totale di oggi e mostrano totale e media giornaliera
 delle ultime sette date locali, oggi compreso (in corso). La media considera
 solo i giorni con dati utilizzabili, anche quelli con zero riscaldamento; i
-giorni mancanti non valgono zero. Il pulsante Applica per la temperatura compare
-solo per una modifica valida del setpoint e scompare se viene annullata; Invio
-conferma la stessa modifica. In caso di errore il valore resta modificabile.
+giorni mancanti non valgono zero. In Manuale, +/- invia l'ultimo setpoint
+valido dopo due secondi dall'ultima modifica, senza pulsante Applica, conto
+alla rovescia o riga di stato. Per la digitazione, Invio conferma in Manuale
+oppure l'uscita dal campo avvia l'attesa; fuori Manuale occorre **Passa a Manuale**.
+Se arriva un nuovo setpoint live corrispondente, un singolo highlight discreto
+segnala il riscontro. Durante l'attesa il valore richiesto resta visibile e
+non si inviano comandi temperatura concorrenti; dopo 20 secondi senza conferma
+o in caso di errore compare un'icona con dettagli e possibilità di riprovare
+quando il valore differisce ancora. Nessun reinvio automatico.
 Funziona allo stesso modo anche all’apertura diretta. Sola lettura e
 indisponibilità impediscono i comandi; la telemetria obsoleta viene segnalata,
 ma non blocca i comandi se è stato osservato uno stato valido.
