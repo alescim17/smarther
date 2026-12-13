@@ -83,8 +83,17 @@ click. Commands recheck read-only, availability, device mapping
 and valid values at the gesture/dispatch boundary. State is never updated optimistically.
 
 Temperature and humidity use Home Assistant's authenticated history API for the
-last 24 hours. Minima/maxima describe recorded samples. Unknown/unavailable data
-remain gaps rather than zero values. No chart data are generated in production.
+last 24 hours. Both charts display a numeric vertical scale and intermediate
+local-time labels. Hover with a mouse, or tap/drag with a finger, to inspect
+the nearest recorded sample with a vertical cursor, value and time in the
+existing chart heading. Touch selection remains visible until dismissed;
+leaving the plot with the mouse, clicking outside, or Escape clears it.
+The graph is also keyboard-accessible (arrow keys, Home and End).
+Minima/maxima display their recorded times, are marked with small dots and
+can be selected directly. Only recorded readings are selected, not interpolated
+values; an initial carry-in state keeps its recorded timestamp, and explicitly
+unknown/unavailable intervals remain gaps rather than zero values. The same
+24-hour history request/cache is reused. No chart data are generated in production.
 
 ![Example temperature history with synthetic data](images/panel-temperature-history.png)
 
@@ -145,6 +154,11 @@ abilita comandi e non modifica le dashboard personali.
 
 Il pannello include temperatura, modalità, programma, Boost e telemetria. La grafica riprende il quadrante della card originale, con scorciatoie laterali,
 grafici temperatura/umidità e statistiche dei minuti di riscaldamento registrati.
+I grafici delle ultime 24 ore mostrano scala numerica e orari intermedi:
+con mouse o tocco/trascinamento si esplorano le rilevazioni effettive,
+visualizzando valore e orario nella testata e un cursore verticale.
+Minima e massima hanno orario e punto selezionabile; i dati mancanti
+restano distinti dai valori a zero.
 Le statistiche mantengono il totale di oggi e mostrano totale e media giornaliera
 delle ultime sette date locali, oggi compreso (in corso). La media considera
 solo i giorni con dati utilizzabili, anche quelli con zero riscaldamento; i

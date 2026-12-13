@@ -23,7 +23,7 @@ const TEXT = {
     loading: "Loading thermostats…", none: "No visible thermostats. Check availability, panel visibility and your entity permissions.",
     loadFailed: "Thermostats could not be loaded.", retry: "Retry", menu: "Open sidebar",
     current: "Current temperature", target: "Target", setpoint: "Target temperature", views: "Thermostat views", statistics: "Statistics", info: "Info", decrease: "Decrease target temperature", increase: "Increase target temperature",
-    boostHelp: "Choose a duration, then start Boost.", startBoost: "Start Boost", controls: "Controls", lastLive: "Last live update", day: "Last 24 hours", week: "Last 7 days", today: "today", totalWeek: "7-day total", dailyAverage: "Daily average", daysWithData: "days with data", todayPartial: "Today in progress", averageLine: "Dashed line: average", recorded: "Recorded runtime · gaps are excluded", minimum: "Minimum", maximum: "Maximum", loadingHistory: "Loading history…", noHistory: "History is unavailable.", emptyHistory: "No recorded data for this period.",
+    boostHelp: "Choose a duration, then start Boost.", startBoost: "Start Boost", controls: "Controls", lastLive: "Last live update", day: "Last 24 hours", week: "Last 7 days", today: "today", totalWeek: "7-day total", dailyAverage: "Daily average", daysWithData: "days with data", todayPartial: "Today in progress", averageLine: "Dashed line: average", recorded: "Recorded runtime · gaps are excluded", minimum: "Minimum", maximum: "Maximum", noSample: "No data", chartInspect: "Inspect recorded readings", loadingHistory: "Loading history…", noHistory: "History is unavailable.", emptyHistory: "No recorded data for this period.",
   },
   it: {
     climate: "Clima", temperature: "Temperatura", apply: "Applica", mode: "Modalità",
@@ -39,7 +39,7 @@ const TEXT = {
     loading: "Caricamento termostati…", none: "Nessun termostato visibile. Controlla disponibilità, visibilità pannello e permessi sulle entità.",
     loadFailed: "Impossibile caricare i termostati.", retry: "Riprova", menu: "Apri barra laterale",
     current: "Temperatura attuale", target: "Imposta", setpoint: "Temperatura desiderata", views: "Viste termostato", statistics: "Statistiche", info: "Info", decrease: "Riduci temperatura desiderata", increase: "Aumenta temperatura desiderata",
-    boostHelp: "Scegli la durata, poi avvia Boost.", startBoost: "Avvia Boost", controls: "Comandi", lastLive: "Ultimo aggiornamento live", day: "Ultime 24 ore", week: "Ultimi 7 giorni", today: "oggi", totalWeek: "Totale 7 giorni", dailyAverage: "Media giornaliera", daysWithData: "giorni con dati", todayPartial: "Oggi in corso", averageLine: "Linea tratteggiata: media", recorded: "Tempo registrato · dati mancanti esclusi", minimum: "Minima", maximum: "Massima", loadingHistory: "Caricamento storico…", noHistory: "Storico non disponibile.", emptyHistory: "Nessun dato registrato nel periodo.",
+    boostHelp: "Scegli la durata, poi avvia Boost.", startBoost: "Avvia Boost", controls: "Comandi", lastLive: "Ultimo aggiornamento live", day: "Ultime 24 ore", week: "Ultimi 7 giorni", today: "oggi", totalWeek: "Totale 7 giorni", dailyAverage: "Media giornaliera", daysWithData: "giorni con dati", todayPartial: "Oggi in corso", averageLine: "Linea tratteggiata: media", recorded: "Tempo registrato · dati mancanti esclusi", minimum: "Minima", maximum: "Massima", noSample: "Nessun dato", chartInspect: "Esplora le rilevazioni registrate", loadingHistory: "Caricamento storico…", noHistory: "Storico non disponibile.", emptyHistory: "Nessun dato registrato nel periodo.",
   },
 };
 
@@ -184,6 +184,47 @@ function historyRows(rows = []) {
     state: row.s ?? row.state, attributes: row.a || row.attributes || {},
   })).filter((row) => Number.isFinite(row.time)).sort((a, b) => a.time - b.time);
 }
+function historyChartPoints(rows, start, end, humidity) {
+  const points = [];
+  for (const row of historyRows(rows)) {
+    if (row.time > end) break;
+    let value = ["unknown", "unavailable"].includes(row.state) ? null : number(humidity ? row.state : row.attributes.current_temperature);
+    if (humidity && value !== null && (value < 0 || value > 100)) value = null;
+    // Keep the last carry-in state at the left edge, but retain the
+    // actual recorded timestamp for inspection. Never create measurements.
+    const point = { time: Math.max(start, row.time), recordedAt: row.time, value };
+    if (points.at(-1)?.time === point.time) points[points.length - 1] = point;
+    else points.push(point);
+  }
+  return points;
+}
+function historyScale(min, max, humidity) {
+  const span = Math.max(max - min, humidity ? 4 : 1);
+  const middle = (min + max) / 2;
+  const lower = humidity ? Math.max(0, middle - span * .62) : middle - span * .62;
+  const upper = humidity ? Math.min(100, middle + span * .62) : middle + span * .62;
+  const rawStep = (upper - lower) / 3;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const step = ([1, 2, 2.5, 5, 10].find(value => value * magnitude >= rawStep) || 10) * magnitude;
+  const low = humidity ? Math.max(0, Math.floor(lower / step) * step) : Math.floor(lower / step) * step;
+  const high = humidity ? Math.min(100, Math.ceil(upper / step) * step) : Math.ceil(upper / step) * step;
+  const ticks = [];
+  for (let i = Math.ceil(low / step - 1e-8); i <= Math.floor(high / step + 1e-8); i++) {
+    ticks.push(Math.round(i * step * 1e6) / 1e6);
+  }
+  return { low, high, ticks };
+}
+function nearestHistoryIndex(points, time) {
+  let lo = 0, hi = points.length - 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (points[mid].time < time) lo = mid + 1; else hi = mid;
+  }
+  if (lo === 0 || points[lo].time === time) return lo;
+  // A reported gap stays a gap until the next known reading.
+  if (points[lo - 1].value === null) return lo - 1;
+  return time - points[lo - 1].time <= points[lo].time - time ? lo - 1 : lo;
+}
 function dayKey(time, zone) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(time);
   return ["year", "month", "day"].map((part) => parts.find((p) => p.type === part).value).join("-");
@@ -323,7 +364,15 @@ const FACE_STYLE = `
   h3 { margin:0; font-weight:500; font-size:14px; }
   .period { font-size:9px; color:var(--secondary-text-color,#8a9097); }
   .chart { width:100%; min-height:140px; }
-  .chart svg { width:100%; display:block; }
+  .chart svg { width:100%; height:auto; display:block; }
+  .history-chart { touch-action:pan-y; cursor:crosshair; }
+  .history-chart:focus-visible { outline:2px solid var(--primary-color,#3478c5); outline-offset:2px; border-radius:4px; }
+  .history-readout { font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .history-readout[data-selected] { color:var(--primary-text-color,#333); font-weight:600; }
+  .history-summary { align-items:flex-start; }
+  .history-summary .history-extreme { padding:2px 0; min-width:0; text-align:left; font-size:10px; color:var(--secondary-text-color,#8a9097); }
+  .history-summary .history-extreme:last-child { text-align:right; }
+  .history-extreme small { display:block; font-size:10px; margin-top:3px; font-variant-numeric:tabular-nums; }
   .summary { width:100%; display:flex; justify-content:space-between; gap:8px; margin-top:12px; }
   .summary div { font-size:10px; color:var(--secondary-text-color,#8a9097); }
   .summary strong { display:block; color:var(--primary-text-color,#333); font-size:15px; font-weight:500; margin-top:4px; }
@@ -349,6 +398,7 @@ class SmartherThermostat extends HTMLElement {
   }
   setConfig(config) {
     this._resetTemperature();
+    this._clearHistoryInspection();
     this._device = config.device;
     this._ids = entityMap(config.device.entities);
     this._signature = undefined;
@@ -357,21 +407,37 @@ class SmartherThermostat extends HTMLElement {
   set hass(hass) { this._hass = hass; this._render(); }
   connectedCallback() {
     this._timer = window.setInterval(() => { this._render(); if (["temperature", "humidity", "statistics"].includes(this._view)) this._loadHistory(); }, 15000);
-    this._visibilityListener = () => { if (document.hidden) this._resetTemperature(); this._render(true); };
+    this._visibilityListener = () => {
+      if (document.hidden) { this._resetTemperature(); this._clearHistoryInspection(); }
+      this._render(true);
+    };
     document.addEventListener("visibilitychange", this._visibilityListener);
+    this._historyOutsideListener = event => {
+      if (!this._historyInspecting) return;
+      const path = event.composedPath();
+      if (!path.includes(this._historyChartNode) && !path.includes(this._historySummaryNode)) this._clearHistoryInspection();
+    };
+    document.addEventListener("pointerdown", this._historyOutsideListener);
     this._render();
   }
   disconnectedCallback() {
     window.clearInterval(this._timer);
     if (this._visibilityListener) document.removeEventListener("visibilitychange", this._visibilityListener);
+    if (this._historyOutsideListener) document.removeEventListener("pointerdown", this._historyOutsideListener);
     this._visibilityListener = undefined;
+    this._historyOutsideListener = undefined;
+    this._clearHistoryInspection();
     this._resetTemperature();
   }
   _button(text, action, className = "") {
     const button = element("button", text, className); button.type = "button";
     button.addEventListener("click", action); return button;
   }
-  _activate(view) { this._resetTemperature(); this._view = view; this._error = undefined; this._render(true); if (["temperature", "humidity", "statistics"].includes(view)) this._loadHistory(); }
+  _activate(view) { this._clearHistoryInspection(); this._resetTemperature(); this._view = view; this._error = undefined; this._render(true); if (["temperature", "humidity", "statistics"].includes(view)) this._loadHistory(); }
+  _clearHistoryInspection() {
+    this._historyClearSelection?.();
+    this._historyInspecting = false;
+  }
   _cancelTemperatureTimer() {
     if (this._temperatureTimer !== undefined) window.clearTimeout(this._temperatureTimer);
     this._temperatureTimer = undefined;
@@ -489,6 +555,10 @@ class SmartherThermostat extends HTMLElement {
     // Update the countdown even while a focused field preserves its draft.
     this._updateBoostTrack(this.shadowRoot.querySelector(".boost-track"), countdown);
     this._reconcileTemperature(state, status);
+    // Keep the same SVG and its pointer capture/focus while inspecting.
+    // The existing history refresh/cache continues; redraw after dismissal.
+    if (!force && this._historyInspecting && ["temperature", "humidity"].includes(this._view)) return;
+    if (force) this._clearHistoryInspection();
     const signature = JSON.stringify([this._hass.language, this._view, this._draft, this._boostMinutes, this._busy, this._error,
       this._temperatureRequest, this._temperatureWarning, this._temperatureDetail,
       this._historyVersion, status, Math.floor(Date.now() / 15000), ...Object.values(this._ids).map(id => this._hass.states[id])]);
@@ -498,6 +568,9 @@ class SmartherThermostat extends HTMLElement {
       return;
     }
     this._signature = signature;
+    this._historyClearSelection = undefined;
+    this._historyChartNode = undefined;
+    this._historySummaryNode = undefined;
     const t = words(this._hass), shell = element("article", undefined, "shell");
     const head = element("div", undefined, "head"), brand = icon("climate"); brand.classList.add("brand");
     head.append(brand, element("h2", this._device.title), element("span", t[state?.state] || t.unavailable, "mode-label"));
@@ -690,34 +763,169 @@ class SmartherThermostat extends HTMLElement {
   }
   _chart(view) {
     const t = words(this._hass), stats = this._view === "statistics", cached = this._history[stats ? "statistics" : "chart"];
-    const title = element("div", undefined, "view-title"); title.append(element("h3", stats ? t.heating : t[this._view]), element("span", stats ? t.week : t.day, "period")); view.append(title);
+    const title = element("div", undefined, "view-title");
+    const period = element("span", stats ? t.week : t.day, stats ? "period" : "period history-readout");
+    title.append(element("h3", stats ? t.heating : t[this._view]), period); view.append(title);
     if (!cached || cached.error) {
       view.append(element("div", !cached ? t.loadingHistory : t.noHistory, "empty"));
       if (cached?.error) view.append(this._button(t.retry, () => this._loadHistory(true), "secondary")); return;
     }
     if (stats) { this._statistics(view, cached); return; }
-    const humidity = this._view === "humidity", id = humidity ? this._ids.humidity : this._ids.climate, unit = humidity ? "%" : this._hass.config?.unit_system?.temperature || "°C";
-    const points = historyRows(cached.data?.[id]).map(row => ({ time: Math.max(cached.start, row.time), value: ["unknown", "unavailable"].includes(row.state) ? null : number(humidity ? row.state : row.attributes.current_temperature) }));
-    const values = points.map(p => p.value).filter(v => v !== null);
-    if (!values.length) { view.append(element("div", t.emptyHistory, "empty")); return; }
-    const min = values.reduce((a, b) => Math.min(a, b), Infinity), max = values.reduce((a, b) => Math.max(a, b), -Infinity), span = Math.max(max - min, humidity ? 4 : 1), low = min - span * 0.2, high = max + span * 0.2;
-    const chart = element("div", undefined, "chart"), svg = svgNode("svg", { viewBox: "0 0 300 170", role: "img", "aria-label": `${t[this._view]} · ${t.day}` });
-    const color = humidity ? "#76acc8" : "#e9a04f", y = v => 135 - (v - low) / (high - low) * 110;
-    for (let i = 0; i < 4; i++) { const yy = 20 + i * 38; svg.append(svgNode("line", { x1: 10, y1: yy, x2: 290, y2: yy, stroke: "var(--divider-color,#eef0f2)", "stroke-width": 1 })); }
+    const humidity = this._view === "humidity";
+    const id = humidity ? this._ids.humidity : this._ids.climate;
+    const unit = humidity ? "%" : this._hass.config?.unit_system?.temperature || "°C";
+    const points = historyChartPoints(cached.data?.[id], cached.start, cached.end, humidity);
+    let minIndex = -1, maxIndex = -1;
+    points.forEach((point, index) => {
+      if (point.value === null) return;
+      if (minIndex < 0 || point.value < points[minIndex].value) minIndex = index;
+      if (maxIndex < 0 || point.value > points[maxIndex].value) maxIndex = index;
+    });
+    if (minIndex < 0 || !(cached.end > cached.start)) { view.append(element("div", t.emptyHistory, "empty")); return; }
+    const { low, high, ticks } = historyScale(points[minIndex].value, points[maxIndex].value, humidity);
+    const chart = element("div", undefined, "chart"), color = humidity ? "#76acc8" : "#e9a04f";
+    const width = 320, height = 180, left = 43, right = 308, top = 14, bottom = 148;
+    const x = time => left + (time - cached.start) / (cached.end - cached.start) * (right - left);
+    const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+    const svg = svgNode("svg", { viewBox: `0 0 ${width} ${height}`, class: "history-chart", tabindex: 0,
+      role: "slider", "aria-label": `${t[this._view]} · ${t.day} · ${t.chartInspect}`,
+      "aria-valuemin": 0, "aria-valuemax": points.length - 1, "aria-orientation": "horizontal" });
+    const textColor = "var(--secondary-text-color,#9098a0)";
+    const zone = this._hass.config?.time_zone;
+    const clock = new Intl.DateTimeFormat(this._hass.language, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone });
+    const stamp = new Intl.DateTimeFormat(this._hass.language, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone, timeZoneName: "shortOffset" });
+    const reading = point => point.value === null ? t.noSample : `${this._format(point.value)} ${unit}`;
+    for (const tick of ticks) {
+      const yy = y(tick);
+      svg.append(svgNode("line", { x1: left, y1: yy, x2: right, y2: yy, stroke: "var(--divider-color,#eef0f2)", "stroke-width": 1 }));
+      svg.append(svgNode("text", { x: left - 6, y: yy + 4, "text-anchor": "end", fill: textColor, "font-size": 12, "data-part": "y-tick" }, `${this._format(tick)}${humidity ? "%" : "°"}`));
+    }
     let segment = [];
     const flush = () => {
       if (segment.length > 1) {
-        svg.append(svgNode("polygon", { points: `${segment[0].split(",")[0]},140 ${segment.join(" ")} ${segment[segment.length - 1].split(",")[0]},140`, fill: color, "fill-opacity": 0.12 }));
-        svg.append(svgNode("polyline", { points: segment.join(" "), fill: "none", stroke: color, "stroke-width": 2.2, "stroke-linejoin": "round" }));
-      } else if (segment.length) { const [cx, cy] = segment[0].split(","); svg.append(svgNode("circle", { cx, cy, r: 3, fill: color })); }
+        const coords = segment.map(point => `${x(point.time)},${y(point.value)}`).join(" ");
+        svg.append(svgNode("polygon", { points: `${x(segment[0].time)},${bottom} ${coords} ${x(segment.at(-1).time)},${bottom}`, fill: color, "fill-opacity": .12 }));
+        svg.append(svgNode("polyline", { points: coords, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-linejoin": "round" }));
+      } else if (segment.length) {
+        svg.append(svgNode("circle", { cx: x(segment[0].time), cy: y(segment[0].value), r: 3, fill: color }));
+      }
       segment = [];
     };
-    for (const point of points) { if (point.value === null) { flush(); continue; } segment.push(`${10 + (point.time - cached.start) / (cached.end - cached.start) * 280},${y(point.value)}`); } flush();
-    const formatTime = time => new Intl.DateTimeFormat(this._hass.language, { hour: "2-digit", minute: "2-digit", timeZone: this._hass.config?.time_zone }).format(time);
-    svg.append(svgNode("text", { x: 10, y: 160, fill: "var(--secondary-text-color,#9098a0)", "font-size": 9 }, formatTime(cached.start)), svgNode("text", { x: 290, y: 160, "text-anchor": "end", fill: "var(--secondary-text-color,#9098a0)", "font-size": 9 }, formatTime(cached.end)));
+    for (const point of points) {
+      if (point.value === null) flush(); else segment.push(point);
+    }
+    flush();
+    for (let i = 0; i < 4; i++) {
+      const time = cached.start + (cached.end - cached.start) * i / 3;
+      svg.append(svgNode("text", { x: x(time), y: 170, "text-anchor": i === 0 ? "start" : i === 3 ? "end" : "middle",
+        fill: textColor, "font-size": 12, "data-part": "x-tick" }, clock.format(time)));
+    }
+    for (const index of new Set([minIndex, maxIndex])) {
+      const point = points[index];
+      svg.append(svgNode("circle", { cx: x(point.time), cy: y(point.value), r: 3.3, fill: "var(--card-background-color,#fff)",
+        stroke: color, "stroke-width": 1.6, "data-part": "extreme" }));
+    }
+    const cursor = svgNode("g", { display: "none", "pointer-events": "none", "aria-hidden": "true", "data-part": "cursor" });
+    const guide = svgNode("line", { y1: top, y2: bottom, stroke: textColor, "stroke-width": 1, "stroke-dasharray": "3 3" });
+    const dot = svgNode("circle", { r: 4.5, fill: color, stroke: "var(--card-background-color,#fff)", "stroke-width": 2 });
+    cursor.append(guide, dot); svg.append(cursor);
     chart.append(svg); view.append(chart);
-    const summary = element("div", undefined, "summary");
-    for (const [name, value] of [[t.minimum, min], [t.maximum, max]]) { const item = element("div", name); item.append(element("strong", `${this._format(value)} ${unit}`)); summary.append(item); } view.append(summary);
+    const summary = element("div", undefined, "summary history-summary");
+    this._historyChartNode = svg;
+    this._historySummaryNode = summary;
+    let selected = -1, activePointer = null;
+    const setAccessibleValue = index => {
+      const point = points[index];
+      svg.setAttribute("aria-valuenow", index);
+      svg.setAttribute("aria-valuetext", `${reading(point)} · ${stamp.format(point.recordedAt)}`);
+    };
+    const show = index => {
+      selected = index;
+      this._historyInspecting = true;
+      const point = points[index], xx = x(point.time);
+      cursor.removeAttribute("display");
+      guide.setAttribute("x1", xx); guide.setAttribute("x2", xx);
+      if (point.value === null) dot.setAttribute("display", "none");
+      else {
+        dot.removeAttribute("display");
+        dot.setAttribute("cx", xx); dot.setAttribute("cy", y(point.value));
+      }
+      period.textContent = `${reading(point)} · ${clock.format(point.recordedAt)}`;
+      period.setAttribute("data-selected", "");
+      period.setAttribute("title", stamp.format(point.recordedAt));
+      setAccessibleValue(index);
+    };
+    const releasePointer = () => {
+      const pointer = activePointer;
+      activePointer = null;
+      if (pointer !== null && svg.hasPointerCapture?.(pointer)) svg.releasePointerCapture(pointer);
+    };
+    const clear = () => {
+      releasePointer();
+      selected = -1;
+      this._historyInspecting = false;
+      cursor.setAttribute("display", "none");
+      period.textContent = t.day;
+      period.removeAttribute("data-selected"); period.removeAttribute("title");
+      setAccessibleValue(points.length - 1);
+    };
+    this._historyClearSelection = clear;
+    setAccessibleValue(points.length - 1);
+    const inspect = (event, clamp = false) => {
+      const bounds = svg.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const xx = (event.clientX - bounds.left) * width / bounds.width;
+      const yy = (event.clientY - bounds.top) * height / bounds.height;
+      if (!clamp && (xx < left || xx > right || yy < top || yy > bottom)) { clear(); return; }
+      const time = cached.start + Math.max(0, Math.min(1, (xx - left) / (right - left))) * (cached.end - cached.start);
+      show(nearestHistoryIndex(points, time));
+    };
+    svg.addEventListener("pointermove", event => {
+      if (activePointer !== null) {
+        if (event.pointerId === activePointer) inspect(event, true);
+      } else if (event.pointerType !== "touch") inspect(event);
+    });
+    svg.addEventListener("pointerdown", event => {
+      if (event.isPrimary === false || activePointer !== null || event.button > 0) return;
+      const bounds = svg.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const xx = (event.clientX - bounds.left) * width / bounds.width;
+      const yy = (event.clientY - bounds.top) * height / bounds.height;
+      if (xx < left || xx > right || yy < top || yy > bottom) { clear(); return; }
+      svg.focus?.({ preventScroll: true });
+      if (event.pointerType === "touch" || event.pointerType === "pen") {
+        activePointer = event.pointerId;
+        try { svg.setPointerCapture?.(activePointer); } catch { /* pointer may have ended */ }
+      }
+      inspect(event, activePointer !== null);
+    });
+    svg.addEventListener("pointerup", event => { if (event.pointerId === activePointer) releasePointer(); });
+    svg.addEventListener("pointercancel", event => { if (event.pointerId === activePointer) clear(); });
+    svg.addEventListener("lostpointercapture", event => { if (event.pointerId === activePointer) clear(); });
+    svg.addEventListener("pointerleave", event => { if (activePointer === null && event.pointerType === "mouse") clear(); });
+    svg.addEventListener("focus", () => { if (selected < 0) show(points.length - 1); });
+    svg.addEventListener("blur", clear);
+    svg.addEventListener("keydown", event => {
+      if (event.key === "Escape") { event.preventDefault(); clear(); return; }
+      let next = selected < 0 ? points.length - 1 : selected;
+      if (event.key === "ArrowLeft" || event.key === "ArrowDown") next--;
+      else if (event.key === "ArrowRight" || event.key === "ArrowUp") next++;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = points.length - 1;
+      else return;
+      event.preventDefault();
+      show(Math.max(0, Math.min(points.length - 1, next)));
+    });
+    for (const [name, index] of [[t.minimum, minIndex], [t.maximum, maxIndex]]) {
+      const point = points[index];
+      const item = this._button(name, () => show(index), "history-extreme");
+      item.append(element("strong", reading(point)), element("small", clock.format(point.recordedAt)));
+      item.setAttribute("aria-label", `${name} · ${reading(point)} · ${stamp.format(point.recordedAt)}`);
+      item.setAttribute("title", stamp.format(point.recordedAt));
+      item.addEventListener("blur", clear);
+      summary.append(item);
+    }
+    view.append(summary);
   }
   _statistics(view, cached) {
     const t = words(this._hass), days = recordedHeating(cached.data?.[this._ids.climate] || [], cached.end, this._hass.config?.time_zone || "UTC");
