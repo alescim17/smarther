@@ -56,6 +56,8 @@ New entries are read-only. Setup, reconnect and update do not issue thermostat
 commands. Enable controls explicitly only after isolating other writers and
 verifying bridge routing and fresh device telemetry. MQTT publish success alone
 does not prove a physical command was applied. Off requests protection/antifreeze.
+See [Enable thermostat commands](docs/MOSQUITTO_BRIDGE.md#optional-enable-thermostat-commands)
+for the single outgoing MQTT route required by the controls.
 
 ## Installation sequence
 

@@ -1,7 +1,6 @@
 """Diagnostic and measurement sensors for one Smarther device."""
 
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -9,6 +8,8 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import EntityCategory, PERCENTAGE
+from homeassistant.util import dt as dt_util
+
 from .entity import SmartherMqttEntity
 
 
@@ -62,7 +63,7 @@ class SmartherSensor(SmartherMqttEntity, SensorEntity):
             try:
                 parsed = datetime.fromisoformat(state.boost_end)
                 if parsed.tzinfo is None:
-                    return parsed.replace(tzinfo=ZoneInfo(hub.hass.config.time_zone))
+                    return parsed.replace(tzinfo=dt_util.get_default_time_zone())
                 return parsed
             except ValueError:
                 return None

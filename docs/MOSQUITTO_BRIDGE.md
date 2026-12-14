@@ -45,14 +45,11 @@ bridge_cafile /etc/ssl/certs/ca-certificates.crt
 
 **Security and routing:** use certificate verification and a distinct client ID.
 This example imports only the four exact telemetry topics. It contains no
-outbound command route. Do not forward a wildcard bidirectionally: that can also
-forward old retained or queued actuator messages when a bridge starts, independently
-of the integration's read-only setting. A command route requires a separate,
-authorized safety check of exact direction/topic, retained and queued command
-quarantine, and disabling other command writers before it is configured. Do not clear
-retained messages as an incidental installation step. Verify the actual vendor
-protocol and existing routing before changing a working installation; the
-template itself is not proof that a bridge is connected.
+outbound command route; see [Optional: enable thermostat commands](#optional-enable-thermostat-commands)
+when you are ready to use the controls. Keep routing limited to exact topics
+and one direction per topic. Verify the actual vendor protocol and existing
+routing before changing a working installation; the template itself is not
+proof that a bridge is connected.
 
 The initial slash in `/cro/...` is significant. MQTT treats `/cro/x` and `cro/x` as different topics.
 
@@ -81,6 +78,39 @@ Do not post credentials, real plant or gateway identifiers, client IDs, or compl
 4. Configure BTicino Smarther MQTT in a separate test Home Assistant instance using the correct device topic prefix.
 5. Compare temperature, mode and setpoint with the thermostat and existing controller. Leave controls disabled until a separate, authorized cutover.
 
+## Optional: enable thermostat commands
+
+Enabling controls in the integration's Options allows local MQTT publishing.
+Temperature, mode, program and Boost commands also need an outgoing route from
+your local broker to the vendor service.
+
+Before adding that route, disable competing MQTT writers for this thermostat,
+including old YAML automations and scripts. Check the exact command topic and
+bridge sessions for old retained or queued commands: activating a route can
+forward them even while integration controls are disabled. Keep the route disabled
+until any such messages have been handled deliberately with the broker's
+administrator. Do not clear unrelated retained data. The integration publishes
+new commands with QoS 0 and `retain=False`; these settings do not remove old
+messages already held by a broker.
+
+Add this single line to the **existing private bridge connection**, alongside
+the incoming telemetry topics:
+
+```conf
+topic /cro/plantid/<PLANT_ID>/gwid/<GATEWAY_ID>/device_state/set out 0
+```
+
+Substitute the same device prefix used by the integration, preserving the
+leading slash. `out 0` forwards that exact local topic to the remote broker at
+QoS 0. Keep the telemetry routes as `in 0`; do not use `both` or wildcards for
+commands. See the [Mosquitto bridge options](https://mosquitto.org/man/mosquitto-conf-5.html)
+for topic direction and session behaviour.
+
+Once the route is verified, enable controls in the existing integration entry's
+Options. Commands require an observed thermostat state; retained or older state
+is shown as a warning rather than a command block. A successful local publish
+does not confirm execution: check the thermostat's subsequent reported state.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -89,7 +119,8 @@ Do not post credentials, real plant or gateway identifiers, client IDs, or compl
 | Thermostat state missing | Exact topic prefix, subscription, broker bridge and vendor connection |
 | Only retained messages received | State may be stale; wait for a fresh non-retained update |
 | Local MQTT works; device silent | Cloud connectivity, credentials, client-ID conflict, TLS and topic direction |
-| Control disabled | Intended read-only default, or no sufficiently recent live telemetry |
+| Control disabled | Enable controls in Options; a valid thermostat state must have been observed |
+| Controls enabled but thermostat does not respond | Verify the exact outgoing `/device_state/set` route and remote bridge connection |
 | Home Assistant mode Off differs from power off | Vendor protection/antifreeze semantics |
 
 Do not change production broker options or restart Mosquitto merely to diagnose the integration. Back up the bridge file before any authorized maintenance.
