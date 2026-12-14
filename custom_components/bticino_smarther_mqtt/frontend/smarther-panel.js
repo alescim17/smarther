@@ -18,6 +18,7 @@ const TEXT = {
     fresh: "Live telemetry", noLive: "Waiting for live telemetry", retained: "Retained snapshot only", notLive: "Telemetry not live", enabled: "Enabled", telemetry: "Telemetry",
     end: "Boost ends", noBoost: "No active Boost", ago: "min ago", pending: "Sending…",
     failed: "Command refused or failed. Check telemetry and integration options.",
+    manualTemperatureRequired: "No valid temperature is available for Manual mode. Set the target temperature and press “Switch to Manual”.",
     switchManual: "Switch to Manual", temperatureFailed: "Temperature command failed.", temperatureTimeout: "Command sent; no matching live setpoint received in time.", temperatureConfirmed: "Target temperature confirmed by live telemetry.", dismiss: "Dismiss",
     invalid: "Check the selected value before applying.",
     loading: "Loading thermostats…", none: "No visible thermostats. Check availability, panel visibility and your entity permissions.",
@@ -34,6 +35,7 @@ const TEXT = {
     fresh: "Telemetria live", noLive: "In attesa di telemetria live", retained: "Solo dati retained", notLive: "Telemetria non live", enabled: "Abilitati", telemetry: "Telemetria",
     end: "Fine Boost", noBoost: "Nessun Boost attivo", ago: "min fa", pending: "Invio…",
     failed: "Comando rifiutato o non riuscito. Controlla telemetria e opzioni dell’integrazione.",
+    manualTemperatureRequired: "Manca una temperatura valida per la modalità Manuale. Imposta la temperatura desiderata e premi «Passa a Manuale».",
     switchManual: "Passa a Manuale", temperatureFailed: "Comando temperatura non riuscito.", temperatureTimeout: "Comando inviato; conferma live del setpoint non ricevuta in tempo.", temperatureConfirmed: "Temperatura desiderata confermata dalla telemetria live.", dismiss: "Chiudi",
     invalid: "Controlla il valore selezionato prima di applicarlo.",
     loading: "Caricamento termostati…", none: "Nessun termostato visibile. Controlla disponibilità, visibilità pannello e permessi sulle entità.",
@@ -45,6 +47,18 @@ const TEXT = {
 
 function words(hass) {
   return TEXT[String(hass?.language || navigator.language || "en").startsWith("it") ? "it" : "en"];
+}
+
+function commandError(error, fallback) {
+  if (!["home_assistant_error", "service_validation_error"].includes(error?.code)
+    || typeof error?.message !== "string" || !error.message.trim()) return fallback;
+  const message = error.message.trim();
+  if (message === "No usable temperature has been reported outside protection mode. Set a temperature before switching to Heat.") return "manualTemperatureRequired";
+  return { message };
+}
+
+function errorText(error, t) {
+  return typeof error === "string" ? t[error] : error.message;
 }
 
 function element(tag, text, className) {
@@ -601,7 +615,7 @@ class SmartherThermostat extends HTMLElement {
     else if (this._view === "program") this._program(view, status);
     else if (this._view === "info") this._info(view, state, status);
     else this._chart(view);
-    if (this._error) { const error = element("div", t[this._error], "error"); error.setAttribute("role", "alert"); view.append(error); }
+    if (this._error) { const error = element("div", errorText(this._error, t), "error"); error.setAttribute("role", "alert"); view.append(error); }
     body.append(view, track, rail);
     const footer = element("div", undefined, "footer"), humidity = element("span", undefined, "metric");
     humidity.append(icon("humidity"), document.createTextNode(this._sensor("humidity")));
@@ -641,7 +655,7 @@ class SmartherThermostat extends HTMLElement {
     warning.hidden = !this._temperatureWarning;
     warning.disabled = !ready || this._busy;
     warning.setAttribute("aria-expanded", String(Boolean(this._temperatureWarning && this._temperatureDetail)));
-    const message = this._temperatureWarning ? t[this._temperatureWarning] : "";
+    const message = this._temperatureWarning ? errorText(this._temperatureWarning, t) : "";
     warning.setAttribute("aria-label", message || t.failed);
     warning.setAttribute("title", message);
     root.querySelector(".temperature-warning-text").textContent = message;
@@ -1002,12 +1016,12 @@ class SmartherThermostat extends HTMLElement {
           this._render(true);
         }, SETPOINT_CONFIRM_MS);
       }
-    } catch {
+    } catch (error) {
       if (request && this._temperatureRequest === request) {
         this._temperatureRequest = undefined;
         this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
-        this._temperatureWarning = "temperatureFailed";
-      } else if (!temperatureCommand) this._error = "failed";
+        this._temperatureWarning = commandError(error, "temperatureFailed");
+      } else if (!temperatureCommand) this._error = commandError(error, "failed");
     } finally { this._busy = false; this._render(true); }
   }
 }
@@ -1110,3 +1124,4 @@ class SmartherPanel extends HTMLElement {
 
 if (!customElements.get("smarther-thermostat")) customElements.define("smarther-thermostat", SmartherThermostat);
 if (!customElements.get("smarther-panel")) customElements.define("smarther-panel", SmartherPanel);
+

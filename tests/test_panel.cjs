@@ -53,7 +53,7 @@ async function main() {
   const states = {
     [ids.climate]: { state: 'heat', attributes: { source: 'bticino_mqtt_legacy_bridge', controls_enabled: true,
       last_live_message: new Date(now).toISOString(), control_max_age_seconds: 1200, current_temperature: 20.5, temperature: 21,
-      min_temp: 5, max_temp: 30, hvac_action: 'heating', hvac_modes: ['heat','off','auto'] } },
+      min_temp: 8, max_temp: 30, hvac_action: 'heating', hvac_modes: ['heat','off','auto'] } },
     [ids.program]: { state: '1', attributes: { options: ['1','2'] } },
     [ids.humidity]: { state: '45', attributes: { unit_of_measurement: '%' } },
     [ids.boost_30]: { state: 'unknown', attributes: {} },
@@ -408,6 +408,66 @@ async function main() {
   attr.controls_enabled=true; widget._render();
   plus().listeners.click(); await widget._command('climate','set_hvac_mode',ids.climate,{hvac_mode:'off'});
   assert.equal(calls.length,++count); await advance(3000); assert.equal(calls.length,count,'Mode action cancels scheduled temperature');
+
+  // Exercise the real mode listeners with an unsent Manual draft and an Auto setpoint.
+  hass.language='it'; attr.vendor_mode='MANUAL'; attr.temperature=17; states[ids.climate].state='heat'; widget._activate('climate');
+  const modeButton=label=>widget.shadowRoot.querySelector('.modes').children.find(button=>button.textContent===label);
+  find(widget.shadowRoot,n=>n['aria-label']==='Aumenta temperatura desiderata').listeners.click();
+  await advance(500); await modeButton('Auto').listeners.click();
+  attr.vendor_mode='AUTOMATIC'; attr.temperature=13; states[ids.climate].state='auto'; widget._render(true);
+  await modeButton('Manuale').listeners.click(); await advance(25000);
+  assert.equal(calls.length,count+=2,'No delayed temperature or Off command follows the mode listeners');
+  assert.equal(JSON.stringify(calls.slice(-2)),JSON.stringify([
+    ['climate','set_hvac_mode',{hvac_mode:'auto',entity_id:ids.climate}],
+    ['climate','set_hvac_mode',{hvac_mode:'heat',entity_id:ids.climate}],
+  ]));
+  assert.equal(states[ids.climate].state,'auto','Mode clicks preserve the reported state until telemetry arrives');
+  assert.equal(attr.temperature,13,'The frontend does not choose a fallback setpoint');
+
+  // The missing Manual target is actionable in the selected language.
+  attr.vendor_mode='PROTECTION'; states[ids.climate].state='off'; widget._activate('climate');
+  const missingTarget='No usable temperature has been reported outside protection mode. Set a temperature before switching to Heat.';
+  hass.callService=async(...args)=>{calls.push(args);throw {code:'home_assistant_error',message:missingTarget};};
+  await modeButton('Manuale').listeners.click(); assert.equal(calls.length,++count);
+  assert.equal(calls.at(-1)[2].hvac_mode,'heat');
+  let commandNotice=widget.shadowRoot.querySelector('.error');
+  assert.equal(commandNotice.role,'alert');
+  assert.equal(commandNotice.textContent,'Manca una temperatura valida per la modalità Manuale. Imposta la temperatura desiderata e premi «Passa a Manuale».');
+  assert.equal(states[ids.climate].state,'off'); assert.equal(widget._busy,false);
+  hass.language='en'; widget._render(true);
+  assert.equal(widget.shadowRoot.querySelector('.error').textContent,'No valid temperature is available for Manual mode. Set the target temperature and press “Switch to Manual”.');
+  hass.language='it'; widget._render(true);
+
+  // HA service messages remain literal text, while unknown or empty errors use the fallback.
+  const refusal='Command refused: <img src=x onerror=alert(1)> choose another target.';
+  hass.callService=async(...args)=>{calls.push(args);throw {code:'home_assistant_error',message:refusal};};
+  await modeButton('Manuale').listeners.click(); assert.equal(calls.length,++count);
+  commandNotice=widget.shadowRoot.querySelector('.error');
+  assert.equal(commandNotice.textContent,refusal); assert.equal(commandNotice.children.length,0,'Service text is never parsed as markup');
+  for (const error of [{code:'unknown_error',message:'Internal details'}, {code:'home_assistant_error',message:'  '}]) {
+    hass.callService=async(...args)=>{calls.push(args);throw error;};
+    await modeButton('Manuale').listeners.click(); assert.equal(calls.length,++count);
+    assert.equal(widget.shadowRoot.querySelector('.error').textContent,'Comando rifiutato o non riuscito. Controlla telemetria e opzioni dell’integrazione.');
+  }
+
+  // Explicit temperature application uses the same safe error detail and remains retryable.
+  const validationRefusal='Validation error: '+refusal;
+  hass.callService=async(...args)=>{calls.push(args);throw {code:'service_validation_error',message:validationRefusal};};
+  type('17'); blur(); await advance(2500); assert.equal(calls.length,count);
+  await getApply().listeners.click(); assert.equal(calls.length,++count);
+  assert.equal(JSON.stringify(calls.at(-1)),JSON.stringify(['climate','set_temperature',{temperature:17,entity_id:ids.climate}]));
+  assert.equal(getWarning()['aria-label'],validationRefusal); assert.equal(getWarning().title,validationRefusal);
+  getWarning().listeners.click();
+  const temperatureNotice=widget.shadowRoot.querySelector('.temperature-warning-text');
+  assert.equal(temperatureNotice.textContent,validationRefusal); assert.equal(temperatureNotice.children.length,0);
+  assert.equal(widget.shadowRoot.querySelector('.error'),undefined,'A new command clears the prior mode error');
+  await advance(25000); assert.equal(calls.length,count,'Service refusal never schedules an automatic retry');
+  hass.callService=originalService;
+  await widget.shadowRoot.querySelector('.temperature-retry').listeners.click(); assert.equal(calls.length,++count);
+  attr.vendor_mode='MANUAL'; states[ids.climate].state='heat'; attr.temperature=17;
+  attr.last_live_setpoint_message=new Date(Date.parse(attr.last_live_setpoint_message)+60000).toISOString(); widget._render();
+  assert.equal(getWarning().hidden,true); assert.equal(widget.shadowRoot.querySelector('.temperature-warning-text').textContent,'');
+  hass.language='en'; widget._render(true);
   plus().listeners.click(); widget.disconnectedCallback(); await advance(3000);
   assert.equal(calls.length,count,'Disconnect cancels delayed send');
   assert.equal(timeouts.size,0,'No orphan setpoint timers');
@@ -416,3 +476,4 @@ async function main() {
 function find(node,predicate) { if(predicate(node)) return node; for(const child of node?.children||[]) { const found=find(child,predicate); if(found) return found; } }
 function textContent(node) { return String(node?.textContent||'')+(node?.children||[]).map(textContent).join(' '); }
 main();
+

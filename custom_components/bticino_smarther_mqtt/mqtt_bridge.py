@@ -45,6 +45,8 @@ class SmartherMqttHub:
         self.stable_id = sha256(self.prefix.encode("utf-8")).hexdigest()[:24]
         self.state = ThermostatState()
         self._last_non_protection_setpoint: float | None = None
+        self._heating_protection_setpoint: float | None = None
+        self._heating_protection_is_live = False
         self.programs: dict[int, str] = {}
         self.last_received: datetime | None = None
         self.last_live: datetime | None = None
@@ -92,18 +94,41 @@ class SmartherMqttHub:
             # Do not log payloads or private MQTT topic/identifiers.
             _LOGGER.debug("Discarded invalid Smarther message: %s", exc)
             return
+        retained = bool(getattr(message, "retain", False))
         self.state = self.state.merge(parsed)
+        # A configurable heating protection target can also appear in Auto.
+        # Learn it only from an explicit Protection mode/target pair with a
+        # known heating function. Never promote a stale merged target, or let
+        # an old retained report replace a threshold already observed live.
+        if (
+            parsed.mode == "PROTECTION"
+            and parsed.setpoint_c is not None
+            and self.state.function == "HEATING"
+            and (not retained or not self._heating_protection_is_live)
+        ):
+            self._heating_protection_setpoint = parsed.setpoint_c
+            self._heating_protection_is_live = not retained
+            if (
+                self._last_non_protection_setpoint is not None
+                and self._last_non_protection_setpoint <= parsed.setpoint_c
+            ):
+                self._last_non_protection_setpoint = None
         # Only an explicitly reported, usable target in a known active mode
         # can become the Heat resume target. Never promote a merged old value
-        # after a mode-only update or remember Protection's anti-freeze target.
+        # after a mode-only update, a cooling target or a known protection value.
         if (
             parsed.setpoint_c is not None
             and self.state.mode in ("MANUAL", "AUTOMATIC", "BOOST")
+            and self.state.function != "COOLING"
             and 8 <= parsed.setpoint_c <= 30
+            and (
+                self._heating_protection_setpoint is None
+                or parsed.setpoint_c > self._heating_protection_setpoint
+            )
         ):
             self._last_non_protection_setpoint = parsed.setpoint_c
         self.last_received = datetime.now(timezone.utc)
-        self.last_retained = bool(getattr(message, "retain", False))
+        self.last_retained = retained
         if not self.last_retained:
             self.last_live = self.last_received
         # A partial ambient/humidity update must not make an old, merged
