@@ -26,6 +26,14 @@ from .protocol import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_COMMAND_ERRORS = {
+    "invalid_setpoint": "Set a temperature between 8 and 30 °C.",
+    "setpoint_required": "Set a temperature before switching to Heat.",
+    "invalid_program": "Select a valid thermostat program.",
+    "invalid_boost": "Select a Boost duration of 30, 60 or 90 minutes.",
+    "unsupported_hvac_mode": "Unsupported Smarther HVAC mode.",
+}
+
 
 class SmartherMqttHub:
     """One config entry owns exactly one thermostat and its MQTT callbacks."""
@@ -36,6 +44,7 @@ class SmartherMqttHub:
         self.prefix = entry.data[CONF_TOPIC_PREFIX]
         self.stable_id = sha256(self.prefix.encode("utf-8")).hexdigest()[:24]
         self.state = ThermostatState()
+        self._last_non_protection_setpoint: float | None = None
         self.programs: dict[int, str] = {}
         self.last_received: datetime | None = None
         self.last_live: datetime | None = None
@@ -84,6 +93,15 @@ class SmartherMqttHub:
             _LOGGER.debug("Discarded invalid Smarther message: %s", exc)
             return
         self.state = self.state.merge(parsed)
+        # Only an explicitly reported, usable target in a known active mode
+        # can become the Heat resume target. Never promote a merged old value
+        # after a mode-only update or remember Protection's anti-freeze target.
+        if (
+            parsed.setpoint_c is not None
+            and self.state.mode in ("MANUAL", "AUTOMATIC", "BOOST")
+            and 8 <= parsed.setpoint_c <= 30
+        ):
+            self._last_non_protection_setpoint = parsed.setpoint_c
         self.last_received = datetime.now(timezone.utc)
         self.last_retained = bool(getattr(message, "retain", False))
         if not self.last_retained:
@@ -155,22 +173,46 @@ class SmartherMqttHub:
         # Never publish retained actuator commands, even if legacy YAML did so.
         await mqtt.async_publish(self.hass, f"{self.prefix}/device_state/set", payload, 0, False)
 
+    async def _async_publish_command(
+        self, command: Callable[..., str], *args: object
+    ) -> None:
+        """Report protocol validation failures as actionable HA service errors."""
+        self._require_command_permission()
+        try:
+            payload = command(*args)
+        except ProtocolError as exc:
+            raise HomeAssistantError(
+                _COMMAND_ERRORS.get(str(exc), "The thermostat command is invalid.")
+            ) from exc
+        await self._publish(payload)
+
     async def async_set_mode(self, mode: str) -> None:
-        await self._publish(
-            command_mode(mode, self.state.setpoint_c, self.state.program_number or 0)
+        if mode == "auto" and self.state.program_number is None:
+            raise HomeAssistantError(
+                "Cannot enable automatic mode: thermostat program is unknown. "
+                "Select a program first."
+            )
+        if mode == "heat" and self._last_non_protection_setpoint is None:
+            raise HomeAssistantError(
+                "No usable temperature has been reported outside protection mode. "
+                "Set a temperature before switching to Heat."
+            )
+        await self._async_publish_command(
+            command_mode, mode, self._last_non_protection_setpoint,
+            self.state.program_number,
         )
 
     async def async_set_temperature(self, temperature: float) -> None:
-        await self._publish(command_temperature(temperature))
+        await self._async_publish_command(command_temperature, temperature)
 
     async def async_select_program(self, program: int) -> None:
         if program and program not in self.programs:
             raise HomeAssistantError("The selected program has not been observed")
-        await self._publish(command_program(program))
+        await self._async_publish_command(command_program, program)
 
     async def async_boost(self, duration: int) -> None:
         now = dt_util.now()
-        await self._publish(command_boost(duration, now))
+        await self._async_publish_command(command_boost, duration, now)
 
     async def async_cancel_boost(self) -> None:
         """Resume the previous schedule, not an arbitrary manual setpoint.
@@ -183,4 +225,4 @@ class SmartherMqttHub:
             raise HomeAssistantError("Thermostat is not reporting BOOST mode")
         if self.state.program_number is None:
             raise HomeAssistantError("Cannot resume automatic mode: device program is unknown")
-        await self._publish(command_program(self.state.program_number))
+        await self._async_publish_command(command_program, self.state.program_number)

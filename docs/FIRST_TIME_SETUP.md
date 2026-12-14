@@ -80,7 +80,7 @@ Home Assistant's built-in thermostat card works with the climate entity. For an 
 | Wizard says MQTT is not ready | Configure the standard Home Assistant MQTT integration and local broker first |
 | Integration loads but has no fresh readings | Remote bridge state, TLS, exact topic prefix, fresh non-retained messages |
 | Prefix is rejected | Preserve the leading slash; omit `/device_state`, `/set`, `+`, and `#` |
-| Thermostat commands unavailable | Expected read-only default; command routing is **not** configured by this guide |
+| Thermostat commands unavailable | Expected read-only default; follow [Enable thermostat commands](MOSQUITTO_BRIDGE.md#optional-enable-thermostat-commands) for the optional outgoing route |
 | An upgrade changes the installation | Retain existing config entry; use [update/rollback](UPDATE.md), not a new onboarding |
 
 The remote service and its restrictions can change. Never share private connection details to troubleshoot publicly.

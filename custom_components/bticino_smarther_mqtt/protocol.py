@@ -171,7 +171,9 @@ def command_temperature(value: float) -> str:
     )
 
 
-def command_mode(mode: str, setpoint: float | None = None, program: int = 0) -> str:
+def command_mode(
+    mode: str, setpoint: float | None = None, program: int | None = None
+) -> str:
     """OFF is the vendor protection (anti-freeze), not loss of device power."""
     if mode == "off":
         return _command(
