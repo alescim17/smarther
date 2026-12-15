@@ -71,6 +71,14 @@ class SmartherThermostat(SmartherMqttEntity, ClimateEntity):
         return {
             "source": "bticino_mqtt_legacy_bridge",
             "vendor_mode": self.hub.state.mode,
+            "vendor_function": self.hub.state.function,
+            "program_number": self.hub.state.program_number,
+            "has_heating_target": self.hub.has_heating_target,
+            "heating_protection_c": self.hub.heating_protection_c,
+            "last_live_manual_target": (
+                self.hub.last_live_manual_target.isoformat()
+                if self.hub.last_live_manual_target else None
+            ),
             "remote_bridge_verified": False,
             "controls_enabled": not self.hub.read_only,
             "last_live_message": (

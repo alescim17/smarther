@@ -55,22 +55,47 @@ native card's internal CSS. It looks and works the same on direct/cold entry and
 after visiting a dashboard; no dashboard-runtime prerequisite or third-party
 frontend package is required.
 
-In Manual mode, +/- adjusts the displayed target immediately and sends the
-last valid changed value once, two seconds after the last touch. Typing alone
-does not send: Enter commits in Manual, or leaving the field starts the same
-two-second delay. Reverting the edit, changing mode, hiding or leaving the
-panel before the delay ends cancels the scheduled send. Outside Manual (Auto,
-Off, Boost), explicitly choose **Switch to Manual** to apply a changed target,
-because the legacy set-temperature command also changes mode.
+### Manual temperature and mode changes
+
+Use **+** or **−** to adjust the target. In Manual, the panel sends the final
+changed value once, two seconds after the last press. From Off or Auto the
+same gesture switches to Manual when a heating report includes both mode and
+target and the heating protection temperature is known. The panel calls
+`climate.set_temperature` once. The command carries both Manual mode and
+the chosen temperature. The selected mode follows thermostat telemetry.
+
+The buttons use the Home Assistant target step (0.1 °C for this integration).
+The thermostat's own touch controls can use a different step. The integration
+accepts targets in the range 8–30 °C and learns each device's heating protection
+temperature from a HEATING / PROTECTION report. At that temperature a V1 can
+enter Off even when commanded to Manual. Both the native climate service and
+the panel therefore require a higher Manual target while that limit is known.
+A scheduled Auto target can equal protection and still be Auto. A subsequent
+live heating report confirming Manual at or below an old limit supersedes it.
+
+To resume a previous target, choose **Heat**. Only a live report containing
+HEATING, MANUAL and a valid target establishes a resume value. Auto and Boost
+keep their own targets. After restart the integration waits for fresh Manual
+evidence. If none is available, choose a temperature instead. With an unknown
+protection temperature (for example after restarting in Auto), incomplete
+heating telemetry, or Boost, use **Switch to Manual** to confirm the adjustment.
+Choose a value above the device's configured protection temperature.
+
+Typing alone never sends. In Manual, Enter commits and leaving the field
+starts the two-second delay. In other modes, confirm a typed value with
+**Switch to Manual**. **Heat** also applies a pending edit. Reverting the edit,
+changing mode, hiding or leaving the panel cancels a scheduled adjustment.
 
 There is no normal Apply row, countdown or visible status text for Manual
 adjustments. During the service call and up to 20 seconds of confirmation
 waiting, the requested target stays visible with subdued styling and target
 editing is disabled. Other mode actions remain available once the service
 call returns. A single subtle one-second highlight appears only after a new
-matching live setpoint is observed in Manual; reduced motion uses a stationary
-highlight. The integration records when an explicit non-retained setpoint
-field was received, independently from partial ambient/humidity messages.
+live heating report confirms Manual and the matching target together.
+Reduced motion uses a stationary highlight. A retained snapshot can initialize
+the display. After live telemetry starts, late retained snapshots are ignored.
+Complete live reports are processed in arrival order because the integration
+has no reliable sequence number for them.
 A service return alone is not device confirmation, and a matching observation
 is not a correlated protocol acknowledgement. Failure or confirmation timeout
 shows a small warning icon; tap for details and an explicit retry if the
@@ -166,10 +191,19 @@ delle ultime sette date locali, oggi compreso (in corso). La media considera
 solo i giorni con dati utilizzabili, anche quelli con zero riscaldamento; i
 giorni mancanti non valgono zero. Le etichette delle barre usano i minuti
 sotto un'ora e ore/minuti in formato compatto per durate maggiori, ad esempio
-`1h35m`; il totale di oggi resta in minuti. In Manuale, +/- invia l'ultimo setpoint
-valido dopo due secondi dall'ultima modifica, senza pulsante Applica, conto
-alla rovescia o riga di stato. Per la digitazione, Invio conferma in Manuale
-oppure l'uscita dal campo avvia l'attesa; fuori Manuale occorre **Passa a Manuale**.
+`1h35m`; il totale di oggi resta in minuti. In Manuale i tasti + e − inviano l’ultimo valore
+valido dopo due secondi dall’ultima pressione. Da Off o Auto, se il termostato
+ha comunicato la protezione e un setpoint di riscaldamento insieme alla
+modalità, gli stessi tasti passano a Manuale con un solo comando. Il passo
+di Home Assistant è 0,1 °C. Scegli un valore superiore alla protezione del
+tuo dispositivo. La modalità visualizzata segue la risposta del termostato.
+
+Per riprendere l’ultima temperatura Manuale premi **Manuale**. Dopo il riavvio
+serve un nuovo messaggio live che confermi quella temperatura in Manuale.
+Se manca, scegli una temperatura. Se la protezione è ignota, i dati sono
+incompleti o è attivo Boost, conferma con **Passa a Manuale**. Per un valore
+digitato, Invio conferma in Manuale e l’uscita dal campo avvia l’attesa.
+Nelle altre modalità conferma con **Passa a Manuale**.
 Se arriva un nuovo setpoint live corrispondente, un singolo highlight discreto
 segnala il riscontro. Durante l'attesa il valore richiesto resta visibile e
 non si inviano comandi temperatura concorrenti; dopo 20 secondi senza conferma

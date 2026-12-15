@@ -44,9 +44,11 @@ class SmartherMqttHub:
         self.prefix = entry.data[CONF_TOPIC_PREFIX]
         self.stable_id = sha256(self.prefix.encode("utf-8")).hexdigest()[:24]
         self.state = ThermostatState()
-        self._last_non_protection_setpoint: float | None = None
-        self._heating_protection_setpoint: float | None = None
-        self._heating_protection_is_live = False
+        self._manual_setpoint: float | None = None
+        self.heating_protection_c: float | None = None
+        self._automatic_program: int | None = None
+        self.has_heating_target = False
+        self.last_live_manual_target: datetime | None = None
         self.programs: dict[int, str] = {}
         self.last_received: datetime | None = None
         self.last_live: datetime | None = None
@@ -95,51 +97,50 @@ class SmartherMqttHub:
             _LOGGER.debug("Discarded invalid Smarther message: %s", exc)
             return
         retained = bool(getattr(message, "retain", False))
+        # Retained snapshots bootstrap a subscription. They have no sequence
+        # number and cannot safely replace a newer live mode, target or program.
+        if retained and self.last_live is not None:
+            return
+
         self.state = self.state.merge(parsed)
-        # A configurable heating protection target can also appear in Auto.
-        # Learn it only from an explicit Protection mode/target pair with a
-        # known heating function. Never promote a stale merged target, or let
-        # an old retained report replace a threshold already observed live.
-        if (
-            parsed.mode == "PROTECTION"
-            and parsed.setpoint_c is not None
-            and self.state.function == "HEATING"
-            and (not retained or not self._heating_protection_is_live)
-        ):
-            self._heating_protection_setpoint = parsed.setpoint_c
-            self._heating_protection_is_live = not retained
-            if (
-                self._last_non_protection_setpoint is not None
-                and self._last_non_protection_setpoint <= parsed.setpoint_c
-            ):
-                self._last_non_protection_setpoint = None
-        # Only an explicitly reported, usable target in a known active mode
-        # can become the Heat resume target. Never promote a merged old value
-        # after a mode-only update, a cooling target or a known protection value.
-        if (
-            parsed.setpoint_c is not None
-            and self.state.mode in ("MANUAL", "AUTOMATIC", "BOOST")
-            and self.state.function != "COOLING"
-            and 8 <= parsed.setpoint_c <= 30
-            and (
-                self._heating_protection_setpoint is None
-                or parsed.setpoint_c > self._heating_protection_setpoint
-            )
-        ):
-            self._last_non_protection_setpoint = parsed.setpoint_c
         self.last_received = datetime.now(timezone.utc)
         self.last_retained = retained
-        if not self.last_retained:
+        if not retained:
             self.last_live = self.last_received
-        # A partial ambient/humidity update must not make an old, merged
-        # setpoint look newly confirmed. A retained setpoint replaces the
-        # merged value but cannot establish a live observation.
-        if parsed.setpoint_c is not None:
-            self.last_live_setpoint_message = (
-                None if self.last_retained else self.last_received
-            )
+            if parsed.setpoint_c is not None:
+                self.last_live_setpoint_message = self.last_received
+
+        self._observe_controls(parsed, retained)
         self._state_observed = True
         self._notify()
+
+    def _observe_controls(self, report: ThermostatState, retained: bool) -> None:
+        """Learn control values from individual reports, never merged fields."""
+        target = report.setpoint_c
+        if report.mode is None and report.function is None and target is None:
+            return
+
+        self.last_live_manual_target = None
+        self.has_heating_target = (
+            report.function == "HEATING" and report.mode is not None and target is not None
+        )
+        if report.function != "HEATING":
+            return
+        if report.mode == "AUTOMATIC" and report.program_number is not None:
+            self._automatic_program = report.program_number
+        if target is None:
+            return
+        if report.mode == "PROTECTION":
+            self.heating_protection_c = target
+            if self._manual_setpoint is not None and self._manual_setpoint <= target:
+                self._manual_setpoint = None
+        elif report.mode == "MANUAL" and not retained and 8 <= target <= 30:
+            # A live Manual report supersedes an older, conflicting floor.
+            # Neither a schedule nor a sent command establishes this.
+            if self.heating_protection_c is not None and target <= self.heating_protection_c:
+                self.heating_protection_c = None
+            self._manual_setpoint = target
+            self.last_live_manual_target = self.last_received
 
     @callback
     def _on_program(self, number: int, message) -> None:
@@ -212,22 +213,33 @@ class SmartherMqttHub:
         await self._publish(payload)
 
     async def async_set_mode(self, mode: str) -> None:
-        if mode == "auto" and self.state.program_number is None:
+        # Protection may report its own program number (including zero).
+        program = self._automatic_program
+        if program is None:
+            program = self.state.program_number
+        if mode == "auto" and program is None:
             raise HomeAssistantError(
                 "Cannot enable automatic mode: thermostat program is unknown. "
                 "Select a program first."
             )
-        if mode == "heat" and self._last_non_protection_setpoint is None:
+        if mode == "heat" and self._manual_setpoint is None:
             raise HomeAssistantError(
                 "No usable temperature has been reported outside protection mode. "
                 "Set a temperature before switching to Heat."
             )
         await self._async_publish_command(
-            command_mode, mode, self._last_non_protection_setpoint,
-            self.state.program_number,
+            command_mode, mode, self._manual_setpoint, program,
         )
 
     async def async_set_temperature(self, temperature: float) -> None:
+        # On V1 a Manual SET at the heating floor can activate Protection.
+        # Apply the same guard to the native climate card as to the panel.
+        if self.heating_protection_c is not None and temperature <= self.heating_protection_c:
+            self._require_command_permission()
+            raise HomeAssistantError(
+                f"Choose a Manual temperature above the reported heating protection "
+                f"temperature ({self.heating_protection_c:g} °C)."
+            )
         await self._async_publish_command(command_temperature, temperature)
 
     async def async_select_program(self, program: int) -> None:

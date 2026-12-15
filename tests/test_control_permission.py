@@ -150,7 +150,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_retained_state_allows_explicit_nonretained_command(self):
         hub = make_hub()
-        observe(hub, 'mode="MANUAL" setpoint="20"', retain=True)
+        observe(hub, 'function="HEATING" mode="MANUAL" setpoint="20"', retain=True)
         self.assertIsNone(hub.last_live)
         await hub.async_set_temperature(21)
         self.assertEqual(self.published_params(hub)["setpoint"], "21.00000")
@@ -172,7 +172,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_unknown_program_does_not_choose_default(self):
         hub = make_hub()
-        observe(hub, 'mode="MANUAL" setpoint="20"')
+        observe(hub, 'function="HEATING" mode="MANUAL" setpoint="20"')
         with self.assertRaisesRegex(HomeAssistantError, "program.*unknown"):
             await hub.async_set_mode("auto")
         self.publish.assert_not_awaited()
@@ -193,7 +193,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(turn_on=use_turn_on):
                 self.publish.reset_mock()
                 hub = make_hub()
-                observe(hub, 'mode="MANUAL" setpoint="21.5"')
+                observe(hub, 'function="HEATING" mode="MANUAL" setpoint="21.5"')
                 await hub.async_set_mode("off")
                 off = self.published_params(hub)
                 self.assertEqual(off["mode"], "PROTECTION")
@@ -226,48 +226,49 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                             await hub.async_set_mode("heat")
                     self.publish.assert_not_awaited()
 
-    async def test_partial_updates_do_not_promote_a_protection_target(self):
-        for previous in (None, 20):
-            with self.subTest(previous=previous):
-                self.publish.reset_mock()
-                hub = make_hub()
-                if previous is not None:
-                    observe(hub, f'mode="MANUAL" setpoint="{previous}"')
-                # Even an in-range target reported in protection is not usable.
-                observe(hub, 'mode="PROTECTION" setpoint="24"')
-                observe(hub, 'mode="MANUAL"')
-                observe(hub, 'ambient_temperature_value="19"')
-                if previous is None:
-                    with self.assertRaises(HomeAssistantError):
+    async def test_partial_updates_never_promote_a_merged_target(self):
+        for reports in (
+            ('function="HEATING" mode="MANUAL"', 'setpoint="13"'),
+            ('function="HEATING" setpoint="13"', 'mode="MANUAL"'),
+            ('function="HEATING"', 'mode="MANUAL" setpoint="13"'),
+            ('mode="MANUAL" setpoint="13"', 'function="HEATING"'),
+        ):
+            for previous in (None, 20):
+                with self.subTest(reports=reports, previous=previous):
+                    self.publish.reset_mock()
+                    hub = make_hub()
+                    if previous:
+                        observe(hub, f'function="HEATING" mode="MANUAL" setpoint="{previous}"')
+                    observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="13"')
+                    for attributes in reports:
+                        observe(hub, attributes)
+                    self.assertIsNone(hub.last_live_manual_target)
+                    if previous is None:
+                        with self.assertRaises(HomeAssistantError):
+                            await hub.async_set_mode("heat")
+                        self.publish.assert_not_awaited()
+                    else:
                         await hub.async_set_mode("heat")
-                    self.publish.assert_not_awaited()
-                else:
-                    await hub.async_set_mode("heat")
-                    self.assertEqual(self.published_params(hub)["setpoint"], "20.00000")
-                self.publish.reset_mock()
-                # A new target can use the previously reported active mode.
-                observe(hub, 'setpoint="22"')
-                await hub.async_set_mode("heat")
-                self.assertEqual(self.published_params(hub)["setpoint"], "22.00000")
+                        self.assertEqual(self.published_params(hub)["setpoint"], "20.00000")
 
-    async def test_latest_valid_target_from_each_active_mode_is_remembered(self):
-        for mode, target in (("MANUAL", 8), ("AUTOMATIC", 21.5), ("BOOST", 30)):
+    async def test_manual_survives_schedule_and_boost_without_known_protection(self):
+        for mode, target in (("MANUAL", 8), ("AUTOMATIC", 13), ("BOOST", 30)):
             with self.subTest(mode=mode, target=target):
                 self.publish.reset_mock()
                 hub = make_hub()
-                observe(hub, 'mode="MANUAL" setpoint="19"')
-                observe(hub, f'mode="{mode}" setpoint="{target}"')
-                observe(hub, 'mode="PROTECTION" setpoint="7"')
+                observe(hub, 'function="HEATING" mode="MANUAL" setpoint="17"')
+                observe(hub, f'function="HEATING" mode="{mode}" setpoint="{target}"')
                 await hub.async_set_mode("heat")
-                self.assertEqual(self.published_params(hub)["setpoint"], f"{target:.5f}")
+                expected = target if mode == "MANUAL" else 17
+                self.assertEqual(self.published_params(hub)["setpoint"], f"{expected:.5f}")
 
     async def test_unusable_reports_do_not_replace_a_valid_target(self):
         for target in ("7", "7.9", "30.1", "45", "nan", "inf", "invalid"):
             with self.subTest(target=target):
                 self.publish.reset_mock()
                 hub = make_hub()
-                observe(hub, 'mode="MANUAL" setpoint="20"')
-                observe(hub, f'mode="MANUAL" setpoint="{target}"')
+                observe(hub, 'function="HEATING" mode="MANUAL" setpoint="20"')
+                observe(hub, f'function="HEATING" mode="MANUAL" setpoint="{target}"')
                 observe(hub, 'mode="PROTECTION" setpoint="7"')
                 await hub.async_set_mode("heat")
                 self.assertEqual(self.published_params(hub)["setpoint"], "20.00000")
@@ -288,7 +289,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                         ("PROTECTION", 13), ("MANUAL", 13.4), ("MANUAL", 17),
                         ("PROTECTION", 13), ("MANUAL", 17), ("AUTOMATIC", 13),
                     ):
-                        observe(hub, f'mode="{mode}" setpoint="{target}"')
+                        observe(hub, f'function="HEATING" mode="{mode}" setpoint="{target}"')
                     if return_to_protection:
                         observe(hub, 'mode="PROTECTION" setpoint="13"')
                     await components.climate.SmartherThermostat(hub).async_set_hvac_mode(
@@ -298,121 +299,144 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(params["mode"], "MANUAL")
                     self.assertEqual(params["setpoint"], "17.00000")
 
-    async def test_cold_heating_protection_needs_explicit_temperature(self):
-        hub = make_hub()
-        observe(
-            hub, 'function="HEATING" mode="PROTECTION" setpoint="13"', retain=True,
-        )
-        observe(hub, 'mode="PROTECTION" setpoint="13"')
-        with self.assertRaisesRegex(
-            HomeAssistantError, "Set a temperature before switching to Heat",
-        ):
-            await hub.async_set_mode("heat")
-        self.publish.assert_not_awaited()
-        # Explicit temperature commands retain their existing contract.
-        await hub.async_set_temperature(12)
-        self.assertEqual(self.published_params(hub)["setpoint"], "12.00000")
-        self.publish.reset_mock()
-        observe(hub, 'mode="MANUAL" setpoint="13"')
-        with self.assertRaisesRegex(HomeAssistantError, "Set a temperature"):
-            await hub.async_set_mode("heat")
-        self.publish.assert_not_awaited()
-        observe(hub, 'mode="MANUAL" setpoint="17"')
-        await hub.async_set_mode("heat")
-        self.assertEqual(self.published_params(hub)["setpoint"], "17.00000")
+    async def test_restart_requires_manual_evidence_or_explicit_choice(self):
+        for mode in ("PROTECTION", "AUTOMATIC", "BOOST", "MANUAL"):
+            for retained in (True, False):
+                if not retained and mode == "MANUAL":
+                    continue
+                with self.subTest(mode=mode, retained=retained):
+                    self.publish.reset_mock()
+                    hub = make_hub()
+                    climate = components.climate.SmartherThermostat(hub)
+                    observe(hub, f'function="HEATING" mode="{mode}" setpoint="13" '
+                            'program_number="0"', retain=retained)
+                    observe(hub, 'ambient_temperature_value="20"')
+                    with self.assertRaisesRegex(HomeAssistantError, "Set a temperature"):
+                        await climate.async_turn_on()
+                    self.publish.assert_not_awaited()
+                    await climate.async_set_temperature(temperature=13.4)
+                    params = self.published_params(hub)
+                    self.assertEqual((params["mode"], params["setpoint"]), ("MANUAL", "13.40000"))
+                    self.assertEqual(hub.state.mode, mode)
+                    self.assertIsNone(climate.extra_state_attributes["last_live_manual_target"])
+                    observe(hub, 'function="HEATING" mode="MANUAL" setpoint="13.4"')
+                    self.assertEqual(climate.hvac_mode, HVACMode.HEAT)
+                    self.assertIsNotNone(climate.extra_state_attributes["last_live_manual_target"])
 
-    async def test_new_heating_protection_invalidates_an_unsafe_resume_target(self):
-        for protection in (17, 18):
-            with self.subTest(protection=protection):
+    async def test_confirmed_manual_at_minimum_is_not_classified_by_temperature(self):
+        for minimum in (8, 13, 15.5):
+            with self.subTest(minimum=minimum):
                 self.publish.reset_mock()
                 hub = make_hub()
-                observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="13"')
-                observe(hub, 'mode="MANUAL" setpoint="17"')
-                observe(hub, f'mode="PROTECTION" setpoint="{protection}"')
-                with self.assertRaisesRegex(HomeAssistantError, "Set a temperature"):
-                    await hub.async_set_mode("heat")
+                observe(hub, f'function="HEATING" mode="PROTECTION" setpoint="{minimum}"')
+                climate = components.climate.SmartherThermostat(hub)
+                for target in (minimum, minimum - 0.1):
+                    with self.assertRaisesRegex(HomeAssistantError, "above.*protection"):
+                        await climate.async_set_temperature(temperature=target)
                 self.publish.assert_not_awaited()
-                observe(hub, 'mode="PROTECTION" setpoint="13"')
                 with self.assertRaises(HomeAssistantError):
                     await hub.async_set_mode("heat")
-                self.publish.assert_not_awaited()
-                observe(hub, 'mode="MANUAL" setpoint="17"')
+                observe(hub, f'function="HEATING" mode="MANUAL" setpoint="{minimum}"')
+                self.assertIsNone(hub.heating_protection_c)
+                observe(hub, 'function="HEATING" mode="AUTOMATIC" setpoint="19"')
                 await hub.async_set_mode("heat")
-                self.assertEqual(self.published_params(hub)["setpoint"], "17.00000")
+                self.assertEqual(self.published_params(hub)["setpoint"], f"{minimum:.5f}")
 
-    async def test_late_protection_report_does_not_invent_a_previous_target(self):
+    async def test_late_protection_preserves_manual_unless_floor_has_risen(self):
         hub = make_hub()
         observe(hub, 'function="HEATING" mode="MANUAL" setpoint="17"')
-        observe(hub, 'mode="AUTOMATIC" setpoint="13"')
-        observe(hub, 'mode="PROTECTION" setpoint="13"')
-        with self.assertRaisesRegex(HomeAssistantError, "Set a temperature"):
+        observe(hub, 'function="HEATING" mode="AUTOMATIC" setpoint="13"')
+        observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="13"')
+        await hub.async_set_mode("heat")
+        self.assertEqual(self.published_params(hub)["setpoint"], "17.00000")
+        self.publish.reset_mock()
+        observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="18"')
+        with self.assertRaises(HomeAssistantError):
             await hub.async_set_mode("heat")
         self.publish.assert_not_awaited()
 
-    async def test_partial_reports_do_not_invent_a_heating_protection_threshold(self):
-        for reports in (
-            ('function="HEATING" mode="MANUAL" setpoint="24"', 'mode="PROTECTION"'),
-            ('mode="PROTECTION" setpoint="24"', 'function="HEATING"'),
-            ('function="HEATING" mode="PROTECTION"', 'setpoint="24"'),
-        ):
-            with self.subTest(reports=reports):
-                self.publish.reset_mock()
-                hub = make_hub()
-                for attributes in reports:
-                    observe(hub, attributes)
-                observe(hub, 'mode="MANUAL" setpoint="17"')
-                await hub.async_set_mode("heat")
-                self.assertEqual(self.published_params(hub)["setpoint"], "17.00000")
-
-    async def test_protection_threshold_requires_known_heating_function(self):
-        for function in (None, "COOLING"):
-            with self.subTest(function=function):
-                self.publish.reset_mock()
-                hub = make_hub()
-                if function:
-                    observe(hub, f'function="{function}"')
-                observe(hub, 'mode="PROTECTION" setpoint="24"')
-                observe(hub, 'function="HEATING" mode="MANUAL" setpoint="17"')
-                await hub.async_set_mode("heat")
-                self.assertEqual(self.published_params(hub)["setpoint"], "17.00000")
-
-    async def test_cooling_reports_do_not_replace_heating_target_or_threshold(self):
+    async def test_partial_or_cooling_reports_do_not_establish_heating_protection(self):
         hub = make_hub()
-        observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="13"')
-        observe(hub, 'mode="MANUAL" setpoint="17"')
-        observe(hub, 'function="COOLING" mode="AUTOMATIC" setpoint="24"')
-        observe(hub, 'mode="PROTECTION" setpoint="35"')
-        observe(hub, 'function="HEATING" mode="AUTOMATIC" setpoint="13"')
+        observe(hub, 'function="HEATING" mode="MANUAL" setpoint="17"')
+        for attributes in (
+            'mode="PROTECTION"', 'setpoint="24"', 'mode="PROTECTION" setpoint="24"',
+            'function="HEATING"', 'function="COOLING" mode="PROTECTION" setpoint="35"',
+            'function="COOLING" mode="MANUAL" setpoint="21"',
+        ):
+            observe(hub, attributes)
+            self.assertIsNone(hub.heating_protection_c)
         await hub.async_set_mode("heat")
         self.assertEqual(self.published_params(hub)["setpoint"], "17.00000")
 
-    async def test_live_protection_threshold_takes_precedence_over_retained(self):
-        for first_live, replacement, replacement_retained, target, expected in (
-            (False, 13, True, 13, 17),
-            (False, 13, False, 13, 17),
-            (True, 7, True, 13, 17),
-            (True, 18, True, 16, 16),
-            (True, 7, False, 13, 13),
-            (True, 15, False, 14, 17),
+    async def test_late_retained_report_does_not_replace_live_choices(self):
+        hub = make_hub()
+        observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="7"', retain=True)
+        self.assertEqual(hub.heating_protection_c, 7)
+        observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="13"')
+        observe(hub, 'function="HEATING" mode="MANUAL" setpoint="17" program_number="1"')
+        for mode in ("MANUAL", "PROTECTION", "AUTOMATIC"):
+            observe(hub, f'function="HEATING" mode="{mode}" setpoint="19" '
+                    'program_number="2"', retain=True)
+        self.assertEqual(hub.heating_protection_c, 13)
+        self.assertEqual(hub.state.mode, "MANUAL")
+        self.assertEqual(hub.state.program_number, 1)
+        await hub.async_set_mode("heat")
+        self.assertEqual(self.published_params(hub)["setpoint"], "17.00000")
+
+    async def test_replay_heating_responses_through_native_climate(self):
+        hub = make_hub()
+        climate = components.climate.SmartherThermostat(hub)
+        for mode, target, expected in (
+            ("PROTECTION", 13, HVACMode.OFF),
+            ("MANUAL", 13.4, HVACMode.HEAT),
+            ("AUTOMATIC", 13, HVACMode.AUTO),
         ):
-            with self.subTest(
-                first_live=first_live, replacement=replacement,
-                retained=replacement_retained,
-            ):
+            observe(hub, f'function="HEATING" mode="{mode}" setpoint="{target}" '
+                    'program_number="0"')
+            self.assertEqual(climate.hvac_mode, expected)
+            self.assertEqual(climate.native_target_temperature, target)
+            self.assertTrue(climate.extra_state_attributes["has_heating_target"])
+        with self.assertRaisesRegex(HomeAssistantError, "above.*protection"):
+            await climate.async_set_temperature(temperature=13)
+        self.publish.assert_not_awaited()
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+        params = self.published_params(hub)
+        self.assertEqual(params["function"], "HEATING")
+        self.assertEqual(params["mode"], "MANUAL")
+        self.assertEqual(params["setpoint"], "13.40000")
+        self.assertNotIn("program_number", params)
+        self.assertEqual(climate.hvac_mode, HVACMode.AUTO)
+        observe(hub, 'function="HEATING" mode="MANUAL" setpoint="13.4" program_number="0"')
+        self.assertEqual(climate.hvac_mode, HVACMode.HEAT)
+        observe(hub, 'ambient_temperature_value="20"')
+        self.assertTrue(hub.has_heating_target)
+        observe(hub, 'mode="AUTOMATIC"')
+        self.assertFalse(hub.has_heating_target)
+        self.assertIsNone(hub.last_live_manual_target)
+
+    async def test_thirteen_can_be_a_normal_target_elsewhere(self):
+        hub = make_hub()
+        observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="7"')
+        await hub.async_set_temperature(13)
+        self.assertEqual(self.published_params(hub)["setpoint"], "13.00000")
+
+    async def test_auto_off_auto_preserves_schedule_even_if_off_reports_zero(self):
+        for program in range(4):
+            with self.subTest(program=program):
                 self.publish.reset_mock()
                 hub = make_hub()
-                observe(
-                    hub, 'function="HEATING" mode="PROTECTION" setpoint="13"',
-                    retain=not first_live,
-                )
-                observe(hub, 'mode="MANUAL" setpoint="17"')
-                observe(
-                    hub, f'mode="PROTECTION" setpoint="{replacement}"',
-                    retain=replacement_retained,
-                )
-                observe(hub, f'mode="AUTOMATIC" setpoint="{target}"')
-                await hub.async_set_mode("heat")
-                self.assertEqual(self.published_params(hub)["setpoint"], f"{expected:.5f}")
+                observe(hub, f'function="HEATING" mode="AUTOMATIC" setpoint="13" '
+                        f'program_number="{program}"')
+                await hub.async_set_mode("off")
+                self.assertEqual(self.published_params(hub)["mode"], "PROTECTION")
+                self.publish.reset_mock()
+                observe(hub, 'function="HEATING" mode="PROTECTION" setpoint="13" '
+                        'program_number="0"')
+                await hub.async_set_mode("auto")
+                params = self.published_params(hub)
+                self.assertEqual((params["mode"], params["program_number"]),
+                                 ("AUTOMATIC", str(program)))
+                self.assertNotIn("setpoint", params)
 
     async def test_outgoing_temperature_is_not_remembered_before_device_report(self):
         for previous in (None, 20):
@@ -420,7 +444,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                 self.publish.reset_mock()
                 hub = make_hub()
                 if previous is not None:
-                    observe(hub, f'mode="MANUAL" setpoint="{previous}"')
+                    observe(hub, f'function="HEATING" mode="MANUAL" setpoint="{previous}"')
                 observe(hub, 'mode="PROTECTION" setpoint="7"')
                 await hub.async_set_temperature(22)
                 self.assertEqual(self.published_params(hub)["setpoint"], "22.00000")
@@ -434,14 +458,14 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                     await hub.async_set_mode("heat")
                     self.assertEqual(self.published_params(hub)["setpoint"], "20.00000")
                 self.publish.reset_mock()
-                observe(hub, 'mode="MANUAL" setpoint="22"')
+                observe(hub, 'function="HEATING" mode="MANUAL" setpoint="22"')
                 observe(hub, 'mode="PROTECTION" setpoint="7"')
                 await hub.async_set_mode("heat")
                 self.assertEqual(self.published_params(hub)["setpoint"], "22.00000")
 
     async def test_invalid_commands_are_actionable_errors_without_publish(self):
         hub = make_hub()
-        observe(hub, 'mode="MANUAL" setpoint="20"')
+        observe(hub, 'function="HEATING" mode="MANUAL" setpoint="20"')
         for name, args in (
             ("async_set_mode", ("cool",)), ("async_boost", (15,)),
             ("async_set_temperature", (7,)), ("async_set_temperature", (31,)),
@@ -456,6 +480,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_command_path_translates_protocol_errors(self):
         hub = make_hub()
+        observe(hub, 'function="HEATING" mode="MANUAL" setpoint="20"')
         observe(hub, 'mode="BOOST" setpoint="20" program_number="0"')
         for name, args, builder in (
             ("async_set_mode", ("heat",), "command_mode"),
@@ -485,7 +510,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_boost_uses_ha_local_clock_for_all_supported_durations(self):
         hub = make_hub()
-        observe(hub, 'mode="MANUAL" setpoint="20"')
+        observe(hub, 'function="HEATING" mode="MANUAL" setpoint="20"')
         for month, offset in ((1, 1), (7, 2)):
             now = datetime(2026, month, 15, 12, 30, tzinfo=timezone(timedelta(hours=offset)))
             for duration in (30, 60, 90):
@@ -517,9 +542,10 @@ class StateAndSensorTests(unittest.TestCase):
         observe(hub, 'ambient_temperature_value="19.2"', retain=True)
         self.assertEqual(hub.last_live_setpoint_message, stamp)
         observe(hub, 'setpoint="22.0"', retain=True)
-        self.assertIsNone(hub.last_live_setpoint_message)
+        self.assertEqual(hub.state.setpoint_c, 21.0)
+        self.assertEqual(hub.last_live_setpoint_message, stamp)
         observe(hub, 'ambient_temperature_value="19.3"')
-        self.assertIsNone(hub.last_live_setpoint_message)
+        self.assertEqual(hub.last_live_setpoint_message, stamp)
         observe(hub, 'setpoint="22.0"')
         self.assertEqual(hub.state.setpoint_c, 22.0)
         self.assertEqual(hub.last_live_setpoint_message, hub.last_received)

@@ -173,8 +173,18 @@ function sameTemperature(a, b) {
   const x = number(a), y = number(b);
   return x !== null && y !== null && Math.abs(x - y) < 1e-6;
 }
+// Keep the panel's Manual adjustment above an observed protection target.
+// The HA climate entity supplies the display unit, grid and installation limits.
+function manualMinimum(attr) {
+  const min = number(attr.min_temp), step = number(attr.target_temp_step) || 0.1;
+  const protection = number(attr.heating_protection_c);
+  if (min === null || protection === null || step <= 0) return min;
+  const floor = attr.temperature_unit === "°F" ? protection * 1.8 + 32 : protection;
+  if (floor < min) return min;
+  return Math.round((min + (Math.floor((floor - min) / step + 1e-6) + 1) * step) * 1000) / 1000;
+}
 function changedTemperature(value, attr) {
-  const target = number(value), reported = number(attr.temperature), min = number(attr.min_temp), max = number(attr.max_temp);
+  const target = number(value), reported = number(attr.temperature), min = manualMinimum(attr), max = number(attr.max_temp);
   const step = number(attr.target_temp_step) || 0.1;
   if (target === null || reported === null || min === null || max === null || step <= 0
     || target < min || target > max || sameTemperature(target, reported)) return null;
@@ -184,9 +194,16 @@ function changedTemperature(value, attr) {
 function isManual(state) {
   return state?.state === "heat" && state.attributes?.vendor_mode === "MANUAL";
 }
+function canAdjustDirectly(state) {
+  const attr = state?.attributes || {};
+  return isManual(state) || (attr.has_heating_target === true
+    && number(attr.heating_protection_c) !== null
+    && ((state.state === "auto" && attr.vendor_mode === "AUTOMATIC")
+      || (state.state === "off" && attr.vendor_mode === "PROTECTION")));
+}
 function hasNewSetpoint(state, request) {
   const attr = state?.attributes || {};
-  const observed = Date.parse(attr.last_live_setpoint_message || "");
+  const observed = Date.parse(attr.last_live_manual_target || "");
   const before = Date.parse(request.before || "");
   return isManual(state) && Number.isFinite(observed)
     && (!Number.isFinite(before) || observed > before)
@@ -415,6 +432,7 @@ class SmartherThermostat extends HTMLElement {
   setConfig(config) {
     this._resetTemperature();
     this._clearHistoryInspection();
+    this._pendingMode = undefined;
     this._device = config.device;
     this._ids = entityMap(config.device.entities);
     this._signature = undefined;
@@ -489,26 +507,35 @@ class SmartherThermostat extends HTMLElement {
     this._temperatureDetail = false;
     this._draft = value;
     this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
-    if (schedule) this._scheduleTemperature();
+    if (schedule) this._scheduleTemperature("adjust");
   }
-  _scheduleTemperature() {
+  _scheduleTemperature(source = "manual") {
     this._cancelTemperatureTimer();
     const state = smartherState(this._hass, this._ids.climate), attr = state?.attributes || {};
     if (this._busy || this._temperatureRequest || this._view !== "climate" || !this.isConnected || document.hidden
-      || gate(this._hass, this._ids.climate) !== "ready" || !isManual(state)
+      || gate(this._hass, this._ids.climate) !== "ready"
+      || !(source === "adjust" ? canAdjustDirectly(state) : isManual(state))
       || this._draftMode !== attr.vendor_mode || changedTemperature(this._draft, attr) === null) return;
+    const initial = attr.temperature;
     this._temperatureTimer = window.setTimeout(() => {
       this._temperatureTimer = undefined;
-      return this._submitTemperature(true);
+      const current = smartherState(this._hass, this._ids.climate);
+      if (!sameTemperature(current?.attributes.temperature, initial)) {
+        this._resetTemperature();
+        this._render(true);
+        return;
+      }
+      return this._submitTemperature(source);
     }, SETPOINT_DELAY_MS);
   }
-  _submitTemperature(automatic = false) {
+  _submitTemperature(source = "explicit") {
     this._cancelTemperatureTimer();
     const state = smartherState(this._hass, this._ids.climate), attr = state?.attributes || {};
     const next = changedTemperature(this._draft, attr);
     if (!this.isConnected || document.hidden || this._view !== "climate" || this._busy || this._temperatureRequest
       || gate(this._hass, this._ids.climate) !== "ready" || next === null
-      || this._draftMode !== attr.vendor_mode || (automatic && !isManual(state))) return;
+      || this._draftMode !== attr.vendor_mode || (source === "manual" && !isManual(state))
+      || (source === "adjust" && !canAdjustDirectly(state))) return;
     return this._command("climate", "set_temperature", this._ids.climate, { temperature: next });
   }
   _reconcileTemperature(state, status) {
@@ -517,6 +544,7 @@ class SmartherThermostat extends HTMLElement {
       return;
     }
     const attr = state?.attributes || {}, request = this._temperatureRequest;
+    if (attr.vendor_mode !== this._pendingMode?.from) this._pendingMode = undefined;
     if (request) {
       // A different reported mode cancels an automatic adjustment; an
       // explicit switch can legitimately transition from its old mode to Manual.
@@ -643,10 +671,15 @@ class SmartherThermostat extends HTMLElement {
       this._draftMode = undefined;
     }
     if (this._draft === undefined && number(input.value) !== number(attr.temperature)) input.value = number(attr.temperature) ?? "";
-    input.min = attr.min_temp; input.max = attr.max_temp; input.step = attr.target_temp_step || 0.1;
+    const min = manualMinimum(attr), max = number(attr.max_temp);
+    input.min = min ?? ""; input.max = max ?? ""; input.step = attr.target_temp_step || 0.1;
     input.disabled = locked;
     const value = number(input.value);
-    root.querySelector(".temperature-minus").disabled = root.querySelector(".temperature-plus").disabled = locked || value === null;
+    const blocked = locked || value === null || min === null || max === null || min > max;
+    const revert = this._draft !== undefined && value === min && number(attr.temperature) !== null
+      && number(attr.temperature) < min;
+    root.querySelector(".temperature-minus").disabled = blocked || (value <= min && !revert);
+    root.querySelector(".temperature-plus").disabled = blocked || value >= max;
     const changed = ready && changedTemperature(this._draft, attr) !== null && this._draftMode === attr.vendor_mode;
     apply.hidden = locked || !changed || isManual(state) || Boolean(this._temperatureWarning);
     apply.disabled = apply.hidden;
@@ -693,8 +726,17 @@ class SmartherThermostat extends HTMLElement {
       const value = number(this._draft ?? this._hass.states[this._ids.climate]?.attributes.temperature);
       const attributes = this._hass.states[this._ids.climate]?.attributes || {};
       if (value === null || this._busy || this._temperatureRequest || gate(this._hass, this._ids.climate) !== "ready") return;
-      const step = number(attributes.target_temp_step) || 0.1, min = number(attributes.min_temp), max = number(attributes.max_temp);
-      if (min === null || max === null || step <= 0) return;
+      const step = number(attributes.target_temp_step) || 0.1, min = manualMinimum(attributes), max = number(attributes.max_temp);
+      if (min === null || max === null || min > max || step <= 0) return;
+      if (amount < 0 && value <= min) {
+        // Undo the first step out of protection without sending its setpoint.
+        if (this._draft !== undefined && value === min && number(attributes.temperature) < min) {
+          this._resetTemperature();
+          this._render(true);
+        }
+        return;
+      }
+      if (amount > 0 && value >= max) return;
       // Move to the next valid step even after an off-step manual edit.
       const steps = (value - min) / step;
       const next = amount > 0 ? Math.floor(steps + 1e-6) + 1 : Math.ceil(steps - 1e-6) - 1;
@@ -705,7 +747,7 @@ class SmartherThermostat extends HTMLElement {
     minus.append(icon("minus")); plus.append(icon("plus")); minus.setAttribute("aria-label", t.decrease); plus.setAttribute("aria-label", t.increase);
     minus.disabled = plus.disabled = status !== "ready" || this._busy || target === null;
     const center = element("div", undefined, "target-value"), input = element("input");
-    input.type = "number"; input.min = attr.min_temp; input.max = attr.max_temp; input.step = attr.target_temp_step || 0.1; input.value = target ?? "";
+    input.type = "number"; input.value = target ?? "";
     input.disabled = status !== "ready" || this._busy; input.setAttribute("aria-label", t.setpoint);
     // Typing alone never starts a timer: a partially entered number may
     // already be valid. Enter commits in Manual; blur starts the quiet delay.
@@ -714,7 +756,7 @@ class SmartherThermostat extends HTMLElement {
       if (!this._rendering && this.shadowRoot.querySelector("input") === input && !this._temperatureWarning) this._scheduleTemperature();
     });
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") { event.preventDefault(); return this._submitTemperature(true); }
+      if (event.key === "Enter") { event.preventDefault(); return this._submitTemperature("manual"); }
     });
     const label = element("label", t.target);
     const warning = this._button(undefined, () => { this._temperatureDetail = !this._temperatureDetail; this._syncTemperatureUI(); }, "temperature-warning");
@@ -732,8 +774,19 @@ class SmartherThermostat extends HTMLElement {
     detail.append(element("div", "", "temperature-warning-text"), retry, dismiss); view.append(detail);
     const modes = element("div", undefined, "modes");
     for (const mode of ["off", "heat", "auto"]) {
-      const button = this._button(t[mode], () => this._command("climate", "set_hvac_mode", this._ids.climate, { hvac_mode: mode }));
-      button.setAttribute("aria-pressed", String(state?.state === mode)); button.disabled = status !== "ready" || this._busy || !attr.hvac_modes?.includes(mode); modes.append(button);
+      const button = this._button(t[mode], () => {
+        if (mode === "heat") {
+          if (this._temperatureRequest) return;
+          // A chosen target takes precedence over resuming an old one.
+          if (this._draft !== undefined) return this._submitTemperature();
+          if (isManual(smartherState(this._hass, this._ids.climate))) return;
+        }
+        return this._command("climate", "set_hvac_mode", this._ids.climate, { hvac_mode: mode });
+      });
+      button.setAttribute("aria-pressed", String(state?.state === mode));
+      button.disabled = status !== "ready" || this._busy || !attr.hvac_modes?.includes(mode)
+        || (mode === "heat" && Boolean(this._temperatureRequest));
+      modes.append(button);
     }
     view.append(modes);
   }
@@ -977,6 +1030,11 @@ class SmartherThermostat extends HTMLElement {
     const temperatureCommand = domain === "climate" && service === "set_temperature";
     if (this._busy || (temperatureCommand && this._temperatureRequest)) return;
     if (temperatureCommand) this._cancelTemperatureTimer(); else this._resetTemperature();
+    if (service === "set_hvac_mode" && this._pendingMode && this._pendingMode.mode === data.hvac_mode
+      && this._pendingMode.from === attr.vendor_mode && Date.now() < this._pendingMode.until) {
+      this._render(true);
+      return;
+    }
     let valid = false;
     if (domain === "climate" && entityId === this._ids.climate) {
       if (service === "set_temperature") valid = Number.isFinite(data.temperature) && changedTemperature(data.temperature, attr) !== null;
@@ -991,6 +1049,9 @@ class SmartherThermostat extends HTMLElement {
       if (temperatureCommand) this._temperatureWarning = "temperatureFailed"; else this._error = "failed";
       this._render(true); return;
     }
+    this._pendingMode = service === "set_hvac_mode"
+      ? { mode: data.hvac_mode, from: attr.vendor_mode, until: Date.now() + SETPOINT_CONFIRM_MS }
+      : undefined;
     let request;
     if (temperatureCommand) {
       this._clearTemperatureHighlight();
@@ -998,7 +1059,7 @@ class SmartherThermostat extends HTMLElement {
       this._draftMode = attr.vendor_mode;
       this._temperatureWarning = undefined;
       this._temperatureDetail = false;
-      request = { value: data.temperature, before: attr.last_live_setpoint_message, mode: attr.vendor_mode, sent: false };
+      request = { value: data.temperature, before: attr.last_live_manual_target, mode: attr.vendor_mode, sent: false };
       this._temperatureRequest = request;
     }
     this._busy = true;
@@ -1017,6 +1078,7 @@ class SmartherThermostat extends HTMLElement {
         }, SETPOINT_CONFIRM_MS);
       }
     } catch (error) {
+      this._pendingMode = undefined;
       if (request && this._temperatureRequest === request) {
         this._temperatureRequest = undefined;
         this._draftMode = smartherState(this._hass, this._ids.climate)?.attributes.vendor_mode;
@@ -1124,4 +1186,3 @@ class SmartherPanel extends HTMLElement {
 
 if (!customElements.get("smarther-thermostat")) customElements.define("smarther-thermostat", SmartherThermostat);
 if (!customElements.get("smarther-panel")) customElements.define("smarther-panel", SmartherPanel);
-
