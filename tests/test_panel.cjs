@@ -53,7 +53,7 @@ async function main() {
   const states = {
     [ids.climate]: { state: 'heat', attributes: { source: 'bticino_mqtt_legacy_bridge', controls_enabled: true,
       last_live_message: new Date(now).toISOString(), control_max_age_seconds: 1200, current_temperature: 20.5, temperature: 21,
-      min_temp: 5, max_temp: 30, hvac_action: 'heating', hvac_modes: ['heat','off','auto'] } },
+      min_temp: 8, max_temp: 30, hvac_action: 'heating', hvac_modes: ['heat','off','auto'] } },
     [ids.program]: { state: '1', attributes: { options: ['1','2'] } },
     [ids.humidity]: { state: '45', attributes: { unit_of_measurement: '%' } },
     [ids.boost_30]: { state: 'unknown', attributes: {} },
@@ -322,7 +322,7 @@ async function main() {
   const plus=()=>find(widget.shadowRoot,n=>n['aria-label']==='Increase target temperature');
   const minus=()=>find(widget.shadowRoot,n=>n['aria-label']==='Decrease target temperature');
   const attr=states[ids.climate].attributes;
-  attr.vendor_mode='MANUAL'; attr.temperature=21; attr.last_live_setpoint_message='2026-10-25T01:00:00Z';
+  attr.vendor_mode='MANUAL'; attr.temperature=21; attr.last_live_manual_target='2026-10-25T01:00:00Z';
   widget._render(true);
   let count=calls.length;
   assert.equal(getApply().hidden,true); assert.equal(getWarning().hidden,true);
@@ -339,9 +339,9 @@ async function main() {
   await pressEnter(); assert.equal(calls.length,count,'No duplicate pending submit');
   attr.last_live_message='2026-10-25T01:01:00Z'; attr.temperature=21.2; widget._render();
   assert.equal(getCenter().animations,undefined,'A changed merged value without a new live setpoint marker is not confirmation');
-  attr.last_live_setpoint_message=null; widget._render();
+  attr.last_live_manual_target=null; widget._render();
   assert.equal(getCenter().animations,undefined,'Retained setpoint does not confirm');
-  attr.last_live_setpoint_message='2026-10-25T01:02:00Z'; widget._render();
+  attr.last_live_manual_target='2026-10-25T01:02:00Z'; widget._render();
   assert.equal(getCenter().animations,1); assert.equal(getCenter().animationOptions.duration,1000);
   assert.equal(getInput().disabled,false); assert.equal(getApply().hidden,true);
   widget._render(true); assert.equal(getCenter().animations,undefined,'Do not repeat the highlight on re-render');
@@ -370,7 +370,7 @@ async function main() {
   assert.equal(getWarning()['aria-label'],'Temperature command failed.');
   hass.callService=originalService;
   type('22.1'); await pressEnter(); assert.equal(calls.length,++count,'Enter commits in Manual');
-  attr.temperature=22.1; attr.last_live_setpoint_message='2026-10-25T01:03:00Z';
+  attr.temperature=22.1; attr.last_live_manual_target='2026-10-25T01:03:00Z';
   context.window.matchMedia=()=>({matches:true}); widget._render();
   assert.equal(getCenter()['data-confirmed'],'','Reduced motion uses a stationary highlight');
   assert.equal(getCenter().animations,undefined); await advance(1000); assert.equal(getCenter()['data-confirmed'],undefined);
@@ -380,7 +380,7 @@ async function main() {
   type('23'); let resolveSend;
   hass.callService=(...args)=>{calls.push(args);return new Promise(resolve=>{resolveSend=resolve;});};
   const sending=pressEnter(); assert.equal(calls.length,++count);
-  attr.temperature=23; attr.last_live_setpoint_message='2026-10-25T01:04:00Z'; widget._render();
+  attr.temperature=23; attr.last_live_manual_target='2026-10-25T01:04:00Z'; widget._render();
   assert.equal(getCenter().animations,undefined);
   resolveSend();await sending;assert.equal(getCenter().animations,1);
   hass.callService=originalService;
@@ -394,7 +394,7 @@ async function main() {
     assert.equal(getApply().hidden,false); assert.equal(getApply().textContent,'Switch to Manual');
     await getApply().listeners.click(); assert.equal(calls.length,++count);
     attr.vendor_mode='MANUAL'; states[ids.climate].state='heat'; attr.temperature=24;
-    attr.last_live_setpoint_message=new Date(Date.parse(attr.last_live_setpoint_message)+60000).toISOString();
+    attr.last_live_manual_target=new Date(Date.parse(attr.last_live_manual_target)+60000).toISOString();
     widget._render(); assert.equal(getCenter().animations,1);
     attr.temperature=23;
   }
@@ -408,6 +408,146 @@ async function main() {
   attr.controls_enabled=true; widget._render();
   plus().listeners.click(); await widget._command('climate','set_hvac_mode',ids.climate,{hvac_mode:'off'});
   assert.equal(calls.length,++count); await advance(3000); assert.equal(calls.length,count,'Mode action cancels scheduled temperature');
+
+  // Exercise the real mode listeners with an unsent Manual draft and an Auto setpoint.
+  hass.language='it'; attr.vendor_mode='MANUAL'; attr.temperature=17; states[ids.climate].state='heat'; widget._activate('climate');
+  const modeButton=label=>widget.shadowRoot.querySelector('.modes').children.find(button=>button.textContent===label);
+  find(widget.shadowRoot,n=>n['aria-label']==='Aumenta temperatura desiderata').listeners.click();
+  await advance(500); await modeButton('Auto').listeners.click();
+  attr.vendor_mode='AUTOMATIC'; attr.temperature=13; states[ids.climate].state='auto'; widget._render(true);
+  await modeButton('Manuale').listeners.click(); await advance(25000);
+  assert.equal(calls.length,count+=2,'No delayed temperature or Off command follows the mode listeners');
+  assert.equal(JSON.stringify(calls.slice(-2)),JSON.stringify([
+    ['climate','set_hvac_mode',{hvac_mode:'auto',entity_id:ids.climate}],
+    ['climate','set_hvac_mode',{hvac_mode:'heat',entity_id:ids.climate}],
+  ]));
+  assert.equal(states[ids.climate].state,'auto','Mode clicks preserve the reported state until telemetry arrives');
+  assert.equal(attr.temperature,13,'The frontend does not choose a fallback setpoint');
+
+  await modeButton('Manuale').listeners.click();
+  assert.equal(calls.length,count,'Repeated identical mode request waits for the device');
+
+  // A repeated mode action must cancel any adjustment started in between.
+  attr.has_heating_target=true; attr.heating_protection_c=13;
+  find(widget.shadowRoot,n=>n['aria-label']==='Aumenta temperatura desiderata').listeners.click();
+  await modeButton('Off').listeners.click(); assert.equal(calls.length,++count);
+  find(widget.shadowRoot,n=>n['aria-label']==='Aumenta temperatura desiderata').listeners.click();
+  await modeButton('Off').listeners.click(); await advance(3000);
+  assert.equal(calls.length,count,'Repeated Off cancels the draft without a second send');
+
+  // Debounced +/- from Off and Auto. These use the actual listeners, including
+  // redraws between clicks, an early explicit apply, and a delayed response.
+  hass.language='en';
+  attr.has_heating_target=true; attr.heating_protection_c=13; attr.target_temp_step=0.1;
+  for (const [mode,hvac,start,expected,applyNow] of [
+    ['PROTECTION','off',13,13.4,false], ['AUTOMATIC','auto',13,13.4,false],
+    ['AUTOMATIC','auto',17,16.9,false], ['PROTECTION','off',13,13.4,true],
+  ]) {
+    attr.vendor_mode=mode; states[ids.climate].state=hvac; attr.temperature=start;
+    attr.last_live_manual_target=null; widget._activate('climate');
+    if(start===13) {
+      assert.equal(minus().disabled,true);
+      assert.equal(Number(getInput().min),13.1);
+      plus().listeners.click(); minus().listeners.click(); await advance(2100);
+      assert.equal(calls.length,count,'Returning to protection cancels the draft');
+      for(let i=0;i<4;i++){plus().listeners.click(); widget._render(true); await advance(150);}
+    } else minus().listeners.click();
+    assert.equal(Number(getInput().value),expected);
+    assert.equal(calls.length,count);
+    if(applyNow) {
+      const apply=getApply();
+      await apply.listeners.click(); await apply.listeners.click();
+    } else {
+      await advance(1800); assert.equal(calls.length,count);
+      await advance(200);
+    }
+    assert.equal(calls.length,++count);
+    assert.equal(JSON.stringify(calls.at(-1)),JSON.stringify(
+      ['climate','set_temperature',{temperature:expected,entity_id:ids.climate}]));
+    assert.equal(modeButton('Heat')['aria-pressed'],'false');
+    await modeButton('Heat').listeners.click(); plus().listeners.click();
+    widget._render(true); await advance(5000);
+    assert.equal(calls.length,count,'Pending request cannot issue Heat or another target');
+    attr.temperature=expected; attr.last_live_setpoint_message=new Date().toISOString();
+    widget._render(); assert.equal(getCenter().animations,undefined);
+    attr.vendor_mode='MANUAL'; states[ids.climate].state='heat'; widget._render();
+    assert.equal(getCenter().animations,undefined,'Unpaired mode and target cannot confirm');
+    attr.last_live_manual_target=new Date().toISOString(); widget._render();
+    assert.equal(getCenter().animations,1); await advance(22000);
+    assert.equal(calls.length,count); assert.equal(getWarning().hidden,true);
+  }
+  attr.vendor_mode='AUTOMATIC'; states[ids.climate].state='auto'; attr.temperature=14;
+  widget._activate('climate');
+  type('13'); blur(); await advance(3000); await modeButton('Heat').listeners.click();
+  assert.equal(calls.length,count,'A draft at protection cannot fall back to resume');
+  type('13.4'); blur(); await advance(3000); assert.equal(calls.length,count);
+  await modeButton('Heat').listeners.click();
+  assert.equal(calls.length,++count); assert.equal(calls.at(-1)[2].temperature,13.4);
+  widget._activate('climate');
+  minus().listeners.click(); attr.heating_protection_c=13.9; widget._render();
+  await advance(3000); assert.equal(calls.length,count,'Recheck a changed protection bound');
+  attr.heating_protection_c=13; widget._activate('climate');
+  plus().listeners.click(); attr.has_heating_target=false; widget._render();
+  await advance(3000); assert.equal(calls.length,count,'A partial report cancels a direct switch');
+  attr.has_heating_target=true; widget._activate('climate');
+  plus().listeners.click(); attr.temperature=15; widget._render();
+  await advance(3000); assert.equal(calls.length,count,'Do not override a new schedule target');
+  assert.equal(Number(getInput().value),15);
+  attr.temperature=30; widget._activate('climate'); assert.equal(plus().disabled,true);
+  attr.temperature=14;
+  attr.heating_protection_c=null; widget._activate('climate');
+  plus().listeners.click(); await advance(3000);
+  assert.equal(calls.length,count,'An unknown floor needs explicit application');
+  assert.equal(getApply().hidden,false);
+  attr.heating_protection_c=7; attr.temperature=12.9; widget._activate('climate');
+  plus().listeners.click(); await advance(2000); assert.equal(calls.length,++count);
+  assert.equal(calls.at(-1)[2].temperature,13,'13 is usable on a different installation');
+  attr.heating_protection_c=13; attr.temperature=13; hass.language='it';
+
+  // The missing Manual target is actionable in the selected language.
+  attr.vendor_mode='PROTECTION'; states[ids.climate].state='off'; widget._activate('climate');
+  const missingTarget='No usable temperature has been reported outside protection mode. Set a temperature before switching to Heat.';
+  hass.callService=async(...args)=>{calls.push(args);throw {code:'home_assistant_error',message:missingTarget};};
+  await modeButton('Manuale').listeners.click(); assert.equal(calls.length,++count);
+  assert.equal(calls.at(-1)[2].hvac_mode,'heat');
+  let commandNotice=widget.shadowRoot.querySelector('.error');
+  assert.equal(commandNotice.role,'alert');
+  assert.equal(commandNotice.textContent,'Manca una temperatura valida per la modalità Manuale. Imposta la temperatura desiderata e premi «Passa a Manuale».');
+  assert.equal(states[ids.climate].state,'off'); assert.equal(widget._busy,false);
+  hass.language='en'; widget._render(true);
+  assert.equal(widget.shadowRoot.querySelector('.error').textContent,'No valid temperature is available for Manual mode. Set the target temperature and press “Switch to Manual”.');
+  hass.language='it'; widget._render(true);
+
+  // HA service messages remain literal text, while unknown or empty errors use the fallback.
+  const refusal='Command refused: <img src=x onerror=alert(1)> choose another target.';
+  hass.callService=async(...args)=>{calls.push(args);throw {code:'home_assistant_error',message:refusal};};
+  await modeButton('Manuale').listeners.click(); assert.equal(calls.length,++count);
+  commandNotice=widget.shadowRoot.querySelector('.error');
+  assert.equal(commandNotice.textContent,refusal); assert.equal(commandNotice.children.length,0,'Service text is never parsed as markup');
+  for (const error of [{code:'unknown_error',message:'Internal details'}, {code:'home_assistant_error',message:'  '}]) {
+    hass.callService=async(...args)=>{calls.push(args);throw error;};
+    await modeButton('Manuale').listeners.click(); assert.equal(calls.length,++count);
+    assert.equal(widget.shadowRoot.querySelector('.error').textContent,'Comando rifiutato o non riuscito. Controlla telemetria e opzioni dell’integrazione.');
+  }
+
+  // Explicit temperature application uses the same safe error detail and remains retryable.
+  const validationRefusal='Validation error: '+refusal;
+  hass.callService=async(...args)=>{calls.push(args);throw {code:'service_validation_error',message:validationRefusal};};
+  type('17'); blur(); await advance(2500); assert.equal(calls.length,count);
+  await getApply().listeners.click(); assert.equal(calls.length,++count);
+  assert.equal(JSON.stringify(calls.at(-1)),JSON.stringify(['climate','set_temperature',{temperature:17,entity_id:ids.climate}]));
+  assert.equal(getWarning()['aria-label'],validationRefusal); assert.equal(getWarning().title,validationRefusal);
+  getWarning().listeners.click();
+  const temperatureNotice=widget.shadowRoot.querySelector('.temperature-warning-text');
+  assert.equal(temperatureNotice.textContent,validationRefusal); assert.equal(temperatureNotice.children.length,0);
+  assert.equal(widget.shadowRoot.querySelector('.error'),undefined,'A new command clears the prior mode error');
+  await advance(25000); assert.equal(calls.length,count,'Service refusal never schedules an automatic retry');
+  hass.callService=originalService;
+  await widget.shadowRoot.querySelector('.temperature-retry').listeners.click(); assert.equal(calls.length,++count);
+  attr.vendor_mode='MANUAL'; states[ids.climate].state='heat'; attr.temperature=17;
+  attr.last_live_manual_target=new Date(Date.parse(attr.last_live_manual_target)+60000).toISOString(); widget._render();
+  assert.equal(getWarning().hidden,true); assert.equal(widget.shadowRoot.querySelector('.temperature-warning-text').textContent,'');
+  hass.language='en'; widget._render(true);
   plus().listeners.click(); widget.disconnectedCallback(); await advance(3000);
   assert.equal(calls.length,count,'Disconnect cancels delayed send');
   assert.equal(timeouts.size,0,'No orphan setpoint timers');
