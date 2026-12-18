@@ -38,8 +38,8 @@ and model-specific testing. Sanitized protocol evidence is welcome. See BTicino'
 and [Smarther AC product information](https://www.bticino.com/news/smarther-ac-with-netatmo).
 
 The [GitHub Releases](https://github.com/alescim17/smarther/releases) page lists
-published versions. Pre-releases require an explicit Marketplace opt-in; official
-catalog listing is a separate process.
+published versions. The integration is included in the default HACS catalog.
+Pre-releases require an explicit Marketplace opt-in.
 
 ## Requirements
 
@@ -79,11 +79,16 @@ for the single outgoing MQTT route required by the controls.
 
 ## Install
 
-Add this public repository to Home Assistant Marketplace/HACS as an integration
-repository and select a compatible version from its published releases. To use
-a beta, enable pre-releases for the repository. Follow any displayed restart
-instruction, then open Settings → Devices & services → Add integration →
-BTicino Smarther MQTT.
+1. Open HACS (Marketplace) in Home Assistant and search for **BTicino Smarther MQTT**.
+2. Select the integration from the default catalog and download a compatible published release.
+3. Follow any displayed restart instruction, then open Settings → Devices & services →
+   Add integration → BTicino Smarther MQTT.
+
+If the integration is not yet visible, refresh the catalog and search again.
+As a fallback, add [alescim17/smarther](https://github.com/alescim17/smarther)
+as a custom repository of type Integration in HACS. Both paths use the same
+GitHub releases. To use a beta, explicitly enable pre-releases.
+Existing installations do not need to be removed or reinstalled.
 
 Enter a name and the exact private prefix ending before `/device_state`, including
 the leading slash. A generic example is `/cro/plantid/EXAMPLE/gwid/EXAMPLE`.
