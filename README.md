@@ -1,19 +1,42 @@
 # BTicino Smarther MQTT for Home Assistant
 
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5?logo=homeassistant&logoColor=white)](https://github.com/hacs/default/pull/13902)
+![Native MQTT](https://img.shields.io/badge/Protocol-MQTT-660066?logo=mqtt&logoColor=white)
+![No developer account](https://img.shields.io/badge/Developer_account-Not_required-brightgreen)
+![No developer REST API quotas](https://img.shields.io/badge/Developer_REST_API_quotas-Not_applicable-brightgreen)
+
+[![Latest release](https://img.shields.io/github/v/release/alescim17/smarther)](https://github.com/alescim17/smarther/releases/latest)
+[![GitHub release downloads](https://img.shields.io/github/downloads/alescim17/smarther/total)](https://github.com/alescim17/smarther/releases)
+[![GitHub stars](https://img.shields.io/github/stars/alescim17/smarther)](https://github.com/alescim17/smarther/stargazers)
+[![MIT license](https://img.shields.io/github/license/alescim17/smarther)](LICENSE)
+[![HACS validation](https://github.com/alescim17/smarther/actions/workflows/hacs.yml/badge.svg?branch=main)](https://github.com/alescim17/smarther/actions/workflows/hacs.yml)
+[![Hassfest and ZIP validation](https://github.com/alescim17/smarther/actions/workflows/hassfest.yml/badge.svg?branch=main)](https://github.com/alescim17/smarther/actions/workflows/hassfest.yml)
+
 ![Smarther icon](custom_components/bticino_smarther_mqtt/brand/icon.png)
 
-A community integration for first-generation BTicino Smarther thermostats. It
-provides climate readings, heating diagnostics, program selection and Boost
-controls. Setup and options forms are available in English and Italian; entity
-names currently use English.
+**Connect your first-generation BTicino Smarther to Home Assistant directly via
+MQTT, without relying on the Legrand Developer REST APIs.**
 
-Home Assistant MQTT and a separately configured TLS Mosquitto bridge connect to
-the manufacturer's remote MQTT service. No BTicino, Legrand or Netatmo developer
-application registration or developer OAuth token is required. The integration
-does not continuously read state through developer REST APIs and therefore does
-not consume their API call allowances, which can limit continuous home automation.
-It still depends on valid bridge credentials, network connectivity and availability
-of the remote MQTT service; service terms and broker-side limits may apply.
+### Why choose Smarther MQTT?
+
+- **Direct MQTT communication:** device telemetry and optional controls through
+  Home Assistant MQTT and a private TLS Mosquitto bridge, without developer REST API polling.
+- **No Works with Legrand developer account:** no developer application
+  registration, approval, OAuth client ID/secret or subscription key.
+- **No Legrand Developer REST API call quotas:** MQTT communication does not
+  consume developer REST API allowances.
+- **No migration to Netatmo firmware required** for the verified first-generation
+  Smarther device.
+- Live temperature and humidity updates, heating diagnostics, program selection,
+  Boost controls, a dedicated sidebar panel and interactive history/statistics.
+- Available in the default HACS catalog; setup and options in English and Italian
+  (entity names currently use English).
+
+**Cloud-dependent, not local-only:** this community integration requires a
+configured TLS MQTT bridge, valid vendor broker credentials, connectivity and
+availability of the manufacturer's remote MQTT service. Broker-side limits and
+service terms may still apply. It does not replace the thermostat's firmware or
+bypass vendor access restrictions. See the [first-time setup guide](docs/FIRST_TIME_SETUP.md).
 
 ## Compatibility
 

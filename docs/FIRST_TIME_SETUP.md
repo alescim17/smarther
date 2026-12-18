@@ -4,6 +4,8 @@
 
 ## What this guide covers
 
+**No developer account or developer REST API quotas.** Smarther communicates through MQTT rather than the Legrand Developer REST APIs. You do not need a Works with Legrand developer account, developer application registration/approval, OAuth client ID/secret or developer subscription key. MQTT does not consume developer REST API call allowances. The verified first-generation Smarther device works without migration to Netatmo firmware. You still need authorized MQTT bridge credentials and access to the vendor's remote MQTT service; broker limits and service terms may apply.
+
 Verified MQTT operation: **one first-generation BTicino Smarther V1** in the X8000/X800W family. Other V1 SKUs have not all been individually tested. Smarther2 with Netatmo and Smarther AC with Netatmo are **not yet verified**. This is a community integration, not an official BTicino integration.
 
 You will need Home Assistant **2026.11.0+**, a local MQTT broker (for example the Mosquitto add-on), the Home Assistant MQTT integration, a first-generation Smarther device, and authorized details for the remote vendor MQTT service. The integration does **not** obtain or manage vendor credentials or bypass service restrictions.
