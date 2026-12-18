@@ -61,7 +61,7 @@ If no fresh telemetry arrives, check the exact topic, remote bridge connection, 
 
 ## Step 4 — Install and configure the integration
 
-1. In Home Assistant **Marketplace**, add [this public repository](https://github.com/alescim17/smarther) as an **Integration** if it is not yet in your default catalog. Choose a compatible published release; beta builds require explicitly including **pre-releases**.
+1. Open **HACS (Marketplace)** in Home Assistant, search for **BTicino Smarther MQTT**, and select it from the default catalog. Choose a compatible published release; beta builds require explicitly including **pre-releases**. If it is not visible after refreshing the catalog, add [alescim17/smarther](https://github.com/alescim17/smarther) as a custom repository of type **Integration** as a fallback. Both installation paths use the same GitHub releases.
 2. Install the release and restart Home Assistant **only when requested**.
 3. Go to **Settings → Devices & services → Add integration → BTicino Smarther MQTT**.
 4. In the short wizard, enter a **thermostat name** and the **exact device MQTT topic prefix** from Step 2. Do not enter vendor usernames/passwords, a trailing `/device_state`, `/set`, or `/#`.
